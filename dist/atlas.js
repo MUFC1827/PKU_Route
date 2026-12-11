@@ -3,6 +3,7 @@
 
   const streetZoom = 10;
   const maxTilt = 0.98;
+  const nearPlane = 0.055;
   const depthSortedBuildings = new WeakMap();
   const buildingGeometry = new WeakMap();
   const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
@@ -29,9 +30,12 @@
     const tilt = maxTilt * amount;
 
     if (!tilt) {
+      const pixel = ([x, y]) => [ox + (x - x0) * scale, oy - (y - y0) * scale];
       return {
         width, height, scale, tilt, amount, eye: null,
-        pixel: ([x, y]) => [ox + (x - x0) * scale, oy - (y - y0) * scale],
+        pixel, isBehind: () => false,
+        projectRing: (ring) => ring.map(pixel),
+        projectSegment: (a, b) => [pixel(a), pixel(b)],
         world: ([x, y]) => [x0 + (x - ox) / scale, y0 - (y - oy) / scale]
       };
     }
@@ -44,14 +48,61 @@
     const normalZ = cosine / cameraDistance;
     const eye = [x0, y0 - cameraDistance * sine];
 
+    function depth([, y, z], elevation = 0) {
+      return 1 + (y - y0) * normalY - (z ?? elevation) * normalZ;
+    }
+
     // Camera space keeps the map center fixed as the viewing angle changes.
-    function pixel([x, y], elevation = 0) {
+    function pixelAt([x, y, z], elevation, distance) {
       const offsetY = y - y0;
-      const depth = Math.max(0.055, 1 + offsetY * normalY - elevation * normalZ);
       return [
-        ox + (x - x0) * scale / depth,
-        oy - (offsetY * cosine + elevation * sine) * scale / depth
+        ox + (x - x0) * scale / distance,
+        oy - (offsetY * cosine + (z ?? elevation) * sine) * scale / distance
       ];
+    }
+
+    function pixel(point, elevation = 0) {
+      return pixelAt(point, elevation, Math.max(nearPlane, depth(point, elevation)));
+    }
+
+    function intersectNear(a, b, from, to, elevation) {
+      const t = (nearPlane - from) / (to - from);
+      const crossing = [
+        mix(a[0], b[0], t),
+        mix(a[1], b[1], t),
+        mix(a[2] ?? elevation, b[2] ?? elevation, t)
+      ];
+      return pixelAt(crossing, elevation, nearPlane);
+    }
+
+    // Clip the real segment in camera space before projecting it. Clamping
+    // each endpoint separately would bend the projected line at high zoom.
+    function projectSegment(a, b, elevation = 0) {
+      const from = depth(a, elevation);
+      const to = depth(b, elevation);
+      if (from < nearPlane && to < nearPlane) return null;
+      if (from >= nearPlane && to >= nearPlane) {
+        return [pixelAt(a, elevation, from), pixelAt(b, elevation, to)];
+      }
+      const crossing = intersectNear(a, b, from, to, elevation);
+      return from < nearPlane ? [crossing, pixelAt(b, elevation, to)] : [pixelAt(a, elevation, from), crossing];
+    }
+
+    function projectRing(ring, elevation = 0) {
+      if (!ring.length) return [];
+      const projected = [];
+      let previous = ring[ring.length - 1];
+      let previousDepth = depth(previous, elevation);
+      for (const point of ring) {
+        const currentDepth = depth(point, elevation);
+        if ((previousDepth < nearPlane) !== (currentDepth < nearPlane)) {
+          projected.push(intersectNear(previous, point, previousDepth, currentDepth, elevation));
+        }
+        if (currentDepth >= nearPlane) projected.push(pixelAt(point, elevation, currentDepth));
+        previous = point;
+        previousDepth = currentDepth;
+      }
+      return projected;
     }
 
     function world([x, y]) {
@@ -63,7 +114,8 @@
       return [x0 + (x - ox) * depth / scale, y0 + offsetY];
     }
 
-    return {width, height, scale, tilt, amount, eye, eyeHeight: cameraDistance * cosine, pixel, world};
+    return {width, height, scale, tilt, amount, eye, eyeHeight: cameraDistance * cosine, pixel, world,
+      projectRing, projectSegment, isBehind: (point, elevation) => depth(point, elevation) < nearPlane};
   }
 
   function area(ring) {
@@ -123,11 +175,13 @@
   function drawPagoda(ctx, geometry, p) {
     const heightScale = Math.min(1, p.amount * 1.6);
     const {ring, pagoda: levels, height, order} = geometry;
+    const roofHeight = height * heightScale;
     const floor = ring.map((point) => p.pixel(point));
-    const upperBound = ring.map((point) => p.pixel(point, height * heightScale));
+    const upperBound = ring.map((point) => p.pixel(point, roofHeight));
     if (offscreen(floor.concat(upperBound), p.width, p.height)) return;
+    const clipsNear = ring.some((point) => p.isBehind(point, roofHeight));
     const shape = levels.map((level) => level.ring.map((point) => p.pixel(point, level.height * heightScale)));
-    if (offscreen(shape.flat(), p.width, p.height)) return;
+    if (!clipsNear && offscreen(shape.flat(), p.width, p.height)) return;
     const colors = {
       stone: ["#8e7766", "#a38c76"], eave: ["#796450", "#927959"],
       rim: ["#665345", "#806651"], cap: ["#665345", "#8e775d"]
@@ -145,8 +199,13 @@
         const dot = (p.eye[0] - a[0]) * nx + (p.eye[1] - a[1]) * ny
           + (p.eyeHeight - base.height * heightScale) * nz;
         if (dot <= 0) continue;
+        const face = clipsNear ? p.projectRing([
+          [...a, base.height * heightScale], [...b, base.height * heightScale],
+          [...top.ring[next], top.height * heightScale], [...top.ring[side], top.height * heightScale]
+        ]) : [shape[level - 1][side], shape[level - 1][next], shape[level][next], shape[level][side]];
+        if (face.length < 3) continue;
         ctx.fillStyle = colors[top.tone][nx > 0 ? 1 : 0];
-        path(ctx, [shape[level - 1][side], shape[level - 1][next], shape[level][next], shape[level][side]]);
+        path(ctx, face);
         ctx.fill();
       }
     }
@@ -197,17 +256,25 @@
         continue;
       }
       const {ring, sides} = geometry;
+      const height = geometry.height * heightScale;
+      const clipsNear = ring.some((point) => p.isBehind(point, height));
       const floor = ring.map((point) => p.pixel(point));
-      const roof = ring.map((point) => p.pixel(point, geometry.height * heightScale));
-      if (offscreen(floor.concat(roof), p.width, p.height)) continue;
+      const roof = clipsNear ? p.projectRing(ring, height) : ring.map((point) => p.pixel(point, height));
+      const visibleFloor = clipsNear ? p.projectRing(ring) : floor;
+      if (offscreen(visibleFloor.concat(roof), p.width, p.height)) continue;
       for (let i = 0; i < sides.length; i++) {
         const {next, middle, nx, ny} = sides[i];
         if ((p.eye[0] - middle[0]) * nx + (p.eye[1] - middle[1]) * ny <= 0) continue;
+        const face = clipsNear
+          ? p.projectRing([ring[i], ring[next], [...ring[next], height], [...ring[i], height]])
+          : [floor[i], floor[next], roof[next], roof[i]];
+        if (face.length < 3) continue;
         ctx.fillStyle = nx > 0 ? "#a5b2a9" : "#929f98";
-        path(ctx, [floor[i], floor[next], roof[next], roof[i]]);
+        path(ctx, face);
         ctx.fill();
         ctx.stroke();
       }
+      if (roof.length < 3) continue;
       path(ctx, roof);
       ctx.fillStyle = colors.buildingRoof || colors.building;
       ctx.fill();

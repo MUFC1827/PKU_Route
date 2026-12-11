@@ -17,7 +17,7 @@
   };
   const smallPaths = new Set(["footway", "path", "steps", "pedestrian"]);
   const colors = {
-    canvas: "#efeeeb", campus: "#f1dcdf", boundary: "#88394b", annex: "#f1e3c6", annexBorder: "#92703d", grid: "#e6e3dd",
+    canvas: "#efeeeb", campus: "#f1dcdf", boundary: "#88394b", annexBorder: "#9e6672", grid: "#e6e3dd",
     tree: "#dce9ce", water: "#a8d0dd", waterEdge: "#8bbcc8", building: "#c9d1c9",
     buildingLine: "#b9c5ba", road: "#fffef8", roadRim: "#cbd6c7", trail: "#99aa92",
     forward: "#387c9d", reverse: "#b07b46", route: "#943c4a", ink: "#344240"
@@ -40,19 +40,27 @@
   const mapEdges = displayEdges.map(([a, b, , forward, backward, kind]) => ({
     a, b, access: forward | backward, small: smallPaths.has(kind), box: boundsOf([nodePoints[a], nodePoints[b]])
   }));
-  const contextEdges = (data.contextEdges ?? []).map(index => {
-    const [start, end] = data.edges[index];
-    const points = [nodePoints[start], nodePoints[end]];
-    return { points, box: boundsOf(points) };
-  });
   const zones = (data.areas?.length ? data.areas : [{ id: "main-campus", ring: data.boundary }])
+    .map((item, index) => ({ ...item, index }))
     .filter(item => item.ring?.length > 2)
     .map(item => ({ ...item, ring: consistentRing(item.ring), box: boundsOf(item.ring) }));
+  const campusLinks = (data.campusLinks ?? []).filter(link => link.points?.length > 1).map(link => {
+    const { points, width } = link;
+    const radius = Number.isFinite(width) && width > 0 ? width / 2 : 9;
+    const ends = zones.filter(area => (Number.isInteger(link.fromArea) ? area.index === link.fromArea : area.id === link.from)
+      || (Number.isInteger(link.toArea) ? area.index === link.toArea : area.id === link.to));
+    const [west, south, east, north] = boundsOf(points);
+    return {
+      rings: corridorRings(points, radius), openings: corridorOpenings(points, radius, ends),
+      box: [west - radius, south - radius, east + radius, north + radius]
+    };
+  });
   const bounds = boundsOf(zones.flatMap(zone => zone.ring));
   const parks = (data.parks ?? []).map(ring => ({ ring, box: boundsOf(ring) }));
   const lakes = data.water.map(ring => ({ ring, box: boundsOf(ring) }));
   const waterHoles = (data.waterHoles ?? []).map(item => item.ring ?? item).map(ring => ({ ring, box: boundsOf(ring) }));
   const structures = data.buildings.map(building => ({ building, box: boundsOf(building.ring) }));
+  const sports = (data.sports ?? data.venues ?? []).map(venue => ({ venue, box: boundsOf(venue.ring) }));
   const lakeLabel = data.water[0]?.reduce(([x, y], [a, b], _, ring) => [x + a / ring.length, y + b / ring.length], [0, 0]);
   const campusLabels = data.places.filter(place => withinCampus(place.position));
   const campusSignals = (data.signals ?? []).filter(signal => signal.withinCampus ?? withinCampus([signal.x, signal.y]));
@@ -85,9 +93,10 @@
   const baseLayers = new WeakMap();
   const fitBasemaps = new Map();
   const rendered = new WeakMap();
+  const outlineCanvas = document.createElement("canvas");
   const state = {
     mode: "walk", objective: "distance", algorithm: "astar", picking: "start", view: "map", filter: "all",
-    computed: null, frame: 0, animation: 0, home: null, street: null, mapMode: null
+    computed: null, frame: 0, animation: 0, playSpeed: 1, home: null, street: null, mapMode: null
   };
   let tiltAnimation = 0;
   let stopFlight = null;
@@ -110,6 +119,55 @@
 
   function overlaps(a, b) {
     return a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
+  }
+
+  function corridorRings(points, radius) {
+    const rings = [];
+    for (let i = 1; i < points.length; i += 1) {
+      const [ax, ay] = points[i - 1], [bx, by] = points[i];
+      const dx = bx - ax, dy = by - ay;
+      const length = Math.hypot(dx, dy);
+      if (!length) continue;
+      const nx = -dy / length * radius, ny = dx / length * radius;
+      rings.push([[ax + nx, ay + ny], [ax - nx, ay - ny], [bx - nx, by - ny], [bx + nx, by + ny]]);
+    }
+    // Round caps and joints overlap the segment strips without holes in tight bends.
+    for (const point of points) rings.push(roundRing(point, radius));
+    return rings;
+  }
+
+  function roundRing([x, y], radius) {
+    return Array.from({ length: 12 }, (_, i) => {
+      const angle = Math.PI * 2 * i / 12;
+      return [x + radius * Math.cos(angle), y + radius * Math.sin(angle)];
+    });
+  }
+
+  function corridorOpenings(points, radius, ends) {
+    const rings = [];
+    for (let i = 1; i < points.length; i += 1) {
+      const [ax, ay] = points[i - 1], [bx, by] = points[i];
+      const dx = bx - ax, dy = by - ay;
+      const travel = Math.hypot(dx, dy);
+      if (!travel) continue;
+      const box = boundsOf([points[i - 1], points[i]]);
+      for (const { ring, box: areaBounds } of ends) {
+        if (!overlaps(box, areaBounds)) continue;
+        for (let j = 0; j < ring.length; j += 1) {
+          const [cx, cy] = ring[j], [ex, ey] = ring[(j + 1) % ring.length];
+          const sx = ex - cx, sy = ey - cy;
+          const det = dx * sy - dy * sx;
+          if (Math.abs(det) < 1e-7) continue;
+          const qx = cx - ax, qy = cy - ay;
+          const t = (qx * sy - qy * sx) / det;
+          const u = (qx * dy - qy * dx) / det;
+          if (t < -1e-7 || t > 1 + 1e-7 || u < 0 || u > 1) continue;
+          const angle = Math.abs(det) / (travel * Math.hypot(sx, sy));
+          rings.push(roundRing([ax + t * dx, ay + t * dy], radius * 1.3 / Math.max(.28, angle)));
+        }
+      }
+    }
+    return rings;
   }
 
   function consistentRing(ring) {
@@ -299,7 +357,6 @@
     state.computed = null;
     state.frame = 0;
     $("result").hidden = true;
-    $("algorithm-details").hidden = true;
     for (const id of ["replay", "step", "scrub"]) $(id).disabled = true;
     $("progress").textContent = "";
     if (state.view === "street") updateStreet();
@@ -333,7 +390,6 @@
     const result = selectedResult();
     const success = Number.isFinite(result.cost);
     $("result").hidden = false;
-    $("algorithm-details").hidden = false;
     for (const id of ["replay", "step", "scrub"]) $(id).disabled = false;
     $("view-group").querySelector('[data-view="compare"]').disabled = false;
     say(success ? "" : `当前${modeNames[state.mode]}路网中，两点之间没有连通路线。`, !success);
@@ -342,6 +398,12 @@
     if (state.mode === "car") notes.push("校内驾驶需要遵守车证和现场通行规则");
     $("result-detail").dataset.notes = notes.join(" · ");
     updateStreet();
+    if (state.view === "map" && $("algorithm-details").open) playSearch(true);
+    else finishSearch();
+  }
+
+  function finishSearch() {
+    cancelAnimation();
     state.frame = longest();
     draw();
   }
@@ -354,8 +416,10 @@
     if (restart || state.frame >= total) state.frame = 0;
     const beginFrame = state.frame;
     const begin = performance.now();
+    const duration = state.view === "compare" ? 6000 : between(total * 9, 2600, 6000);
+    const rate = total * state.playSpeed / duration;
     function tick(now) {
-      state.frame = Math.min(total, beginFrame + Math.floor((now - begin) * .56));
+      state.frame = Math.min(total, beginFrame + Math.floor((now - begin) * rate));
       state.animation = state.frame < total ? requestAnimationFrame(tick) : 0;
       draw();
     }
@@ -382,8 +446,9 @@
     const progressKey = `${state.view}:${state.filter}:${state.frame}:${Boolean(state.animation)}:${$("algorithm-details").open}`;
     if (lastReport?.result === result && lastReport.progressKey === progressKey) return;
     lastReport = { result, progressKey };
-    $("distance").textContent = Number.isFinite(result.distance) ? `${fmt.format(result.distance)} 米` : "无可达路线";
-    $("travel-time").textContent = travelTime(result.seconds);
+    const pendingRoute = state.view === "map" && shownFrame(result) < result.trace.length;
+    $("distance").textContent = pendingRoute ? "搜索中…" : Number.isFinite(result.distance) ? `${fmt.format(result.distance)} 米` : "无可达路线";
+    $("travel-time").textContent = pendingRoute ? "—" : travelTime(result.seconds);
     const modeNote = result.id === "bfs" ? `BFS · ${Number.isFinite(result.hops) ? `${fmt.format(result.hops)} 条图边` : "不可达"}`
       : result.id === "dfs" ? "DFS · 首条可行路线" : `${algorithms[result.id].name} · ${state.objective === "time" ? "用时最少" : "距离最短"}`;
     const detail = $("result-detail");
@@ -427,15 +492,17 @@
     if (close) ctx.closePath();
   }
 
-  function staticLayer(surface, p, fit, ratio) {
-    const key = basemapKey(p, fit, ratio);
+  function staticLayer(surface, p, fit, ratio, overscan = 0) {
+    const key = basemapKey(p, fit, ratio, overscan);
     const cached = fit ? fitBasemaps.get(key) : baseLayers.get(surface);
     if (cached?.key === key) return cached;
-    const overscan = fit ? 0 : Math.ceil(Math.min(p.width, p.height) * .23);
     const layer = overscan ? expandedProjection(p, overscan) : p;
     const background = !fit && cached ? cached.canvas : document.createElement("canvas");
-    background.width = Math.round(layer.width * ratio);
-    background.height = Math.round(layer.height * ratio);
+    const width = Math.round(layer.width * ratio), height = Math.round(layer.height * ratio);
+    if (background.width !== width || background.height !== height) {
+      background.width = width;
+      background.height = height;
+    }
     const ctx = background.getContext("2d");
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     paintBasemap(ctx, layer, fit);
@@ -447,17 +514,17 @@
     return raster;
   }
 
-  function basemapKey(p, fit, ratio) {
-    return `${p.width}:${p.height}:${ratio}:${fit ? "fit" : [camera.x, camera.y, camera.zoom, p.tilt].join(":")}:${state.mode}`;
+  function basemapKey(p, fit, ratio, overscan) {
+    return `${p.width}:${p.height}:${ratio}:${overscan}:${fit ? "fit" : [camera.x, camera.y, camera.zoom, p.tilt].join(":")}:${state.mode}`;
   }
 
   function expandedProjection(p, padding) {
+    const shift = ([x, y]) => [x + padding, y + padding];
     return {
       ...p, width: p.width + 2 * padding, height: p.height + 2 * padding,
-      pixel(point, elevation) {
-        const [x, y] = p.pixel(point, elevation);
-        return [x + padding, y + padding];
-      },
+      pixel: (point, elevation) => shift(p.pixel(point, elevation)),
+      projectRing: p.projectRing && (ring => p.projectRing(ring).map(shift)),
+      projectSegment: p.projectSegment && ((a, b) => p.projectSegment(a, b)?.map(shift) ?? null),
       world: ([x, y]) => p.world([x - padding, y - padding])
     };
   }
@@ -469,77 +536,103 @@
     ctx.strokeStyle = colors.grid;
     ctx.lineWidth = .7;
     ctx.beginPath();
-    for (let x = 0; x < p.width; x += 32) { ctx.moveTo(x, 0); ctx.lineTo(x, p.height); }
-    for (let y = 0; y < p.height; y += 32) { ctx.moveTo(0, y); ctx.lineTo(p.width, y); }
+    const gridOrigin = p.tilt ? [0, 0] : p.pixel(center);
+    for (let x = positiveRemainder(gridOrigin[0], 32); x < p.width; x += 32) { ctx.moveTo(x, 0); ctx.lineTo(x, p.height); }
+    for (let y = positiveRemainder(gridOrigin[1], 32); y < p.height; y += 32) { ctx.moveTo(0, y); ctx.lineTo(p.width, y); }
     ctx.stroke();
-    drawContextRoads(ctx, p, view, fit);
     const areas = zones.filter(area => visible(area.box, p, view));
-    if (!areas.length) return;
-    for (const area of areas) {
-      newPath(ctx, area.ring, p.pixel, true);
-      ctx.fillStyle = isMainZone(area) ? colors.campus : colors.annex;
-      ctx.fill();
+    const links = campusLinks.filter(link => visible(link.box, p, view));
+    const band = new Path2D();
+    const gates = new Path2D();
+    for (const { rings, openings } of links) {
+      for (const ring of rings) appendRing(band, ring, p);
+      for (const ring of openings) appendRing(gates, ring, p);
     }
+    ctx.fillStyle = colors.campus;
+    ctx.fill(band);
+    if (!areas.length) return;
     const campusClip = new Path2D();
-    for (const area of areas) appendRing(campusClip, area.ring, p.pixel);
+    for (const area of areas) appendRing(campusClip, area.ring, p);
+    ctx.fill(campusClip);
     ctx.save();
     ctx.clip(campusClip);
     for (const { ring, box } of parks) {
       if (!visible(box, p, view)) continue;
-      newPath(ctx, ring, p.pixel, true);
+      const path = new Path2D();
+      appendRing(path, ring, p);
       ctx.fillStyle = "#c7daa593";
-      ctx.fill();
+      ctx.fill(path);
     }
     const water = new Path2D();
     for (const { ring, box } of [...lakes, ...waterHoles]) {
-      if (visible(box, p, view)) appendRing(water, ring, p.pixel);
+      if (visible(box, p, view)) appendRing(water, ring, p);
     }
     ctx.fillStyle = colors.water;
     ctx.fill(water, "evenodd");
     ctx.strokeStyle = colors.waterEdge;
     ctx.lineWidth = 1.1;
     ctx.stroke(water);
+    if (sports.length && window.YanyuanSports) {
+      const venues = sports.filter(({ box }) => visible(box, p, view)).map(({ venue }) => venue);
+      window.YanyuanSports.draw(ctx, venues, p, { detailed: p.scale >= .8 });
+    }
     drawRoads(ctx, p, view);
     const buildings = structures.filter(({ building, box }) => visible(box, p, view, building.height));
     if (p.tilt) atlas.drawBuildings(ctx, buildings.map(({ building }) => building), p, colors);
     else drawFlatBuildings(ctx, buildings, p);
     if (!fit) drawSignals(ctx, p, campusSignals);
     ctx.restore();
+    drawZoneOutlines(ctx, p, fit, areas, links.length ? { band, gates } : null);
+  }
+
+  function positiveRemainder(value, divisor) {
+    return (value % divisor + divisor) % divisor;
+  }
+
+  function drawZoneOutlines(ctx, p, fit, areas, openings) {
+    if (!openings) {
+      strokeAreas(ctx, p, fit, areas);
+      return;
+    }
+    const { width, height } = ctx.canvas;
+    if (outlineCanvas.width !== width || outlineCanvas.height !== height) {
+      outlineCanvas.width = width;
+      outlineCanvas.height = height;
+    }
+    const layer = outlineCanvas.getContext("2d");
+    layer.resetTransform();
+    layer.clearRect(0, 0, width, height);
+    layer.setTransform(ctx.getTransform());
+    layer.lineCap = "round";
+    layer.lineJoin = "round";
+    strokeAreas(layer, p, fit, areas);
+    // Only erase the official stroke where a qualifying connection leaves or enters its parcel.
+    layer.save();
+    layer.clip(openings.band);
+    layer.globalCompositeOperation = "destination-out";
+    layer.fill(openings.gates);
+    layer.restore();
+    ctx.drawImage(outlineCanvas, 0, 0, p.width, p.height);
+  }
+
+  function strokeAreas(ctx, p, fit, areas) {
     for (const area of areas) {
       const main = isMainZone(area);
-      newPath(ctx, area.ring, p.pixel, true);
+      const path = new Path2D();
+      appendRing(path, area.ring, p);
       if (!main) ctx.setLineDash(fit ? [3, 2] : [6, 4]);
       ctx.strokeStyle = "#fffaf2";
       ctx.lineWidth = fit ? 2.6 : main ? 4.4 : 3.5;
-      ctx.stroke();
+      ctx.stroke(path);
       ctx.strokeStyle = main ? colors.boundary : colors.annexBorder;
       ctx.lineWidth = fit ? 1.1 : main ? 2.35 : 1.65;
-      ctx.stroke();
+      ctx.stroke(path);
       ctx.setLineDash([]);
     }
-    drawNames(ctx, p, fit);
   }
 
   function isMainZone(area) {
     return area.scope === "main" || area.id === "main-campus";
-  }
-
-  function drawContextRoads(ctx, p, view, fit) {
-    const path = new Path2D();
-    for (const { points, box } of contextEdges) {
-      if (!visible(box, p, view)) continue;
-      const [a, b] = points.map(point => p.pixel(point));
-      path.moveTo(...a);
-      path.lineTo(...b);
-    }
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    ctx.strokeStyle = "#fbf9f4";
-    ctx.lineWidth = fit ? 3 : between(p.scale * 6.3, 3.3, 6);
-    ctx.stroke(path);
-    ctx.strokeStyle = "#b8b5ad";
-    ctx.lineWidth = fit ? 1 : between(p.scale * 3.6, 1.25, 4.5);
-    ctx.stroke(path);
   }
 
   function drawRoads(ctx, p, view) {
@@ -547,10 +640,13 @@
     const projected = new Array(nodePoints.length);
     const paths = Array.from({ length: 4 }, () => new Path2D());
     const screen = view.screen;
+    const perspective = p.tilt && p.projectSegment;
     for (const { a, b, box, access, small } of mapEdges) {
       if (view.world && !overlaps(box, view.world)) continue;
-      const [ax, ay] = projected[a] ??= p.pixel(nodePoints[a]);
-      const [bx, by] = projected[b] ??= p.pixel(nodePoints[b]);
+      const line = perspective ? p.projectSegment(nodePoints[a], nodePoints[b])
+        : [projected[a] ??= p.pixel(nodePoints[a]), projected[b] ??= p.pixel(nodePoints[b])];
+      if (!line) continue;
+      const [[ax, ay], [bx, by]] = line;
       if (Math.max(ax, bx) < screen[0] || Math.min(ax, bx) > screen[2]
         || Math.max(ay, by) < screen[1] || Math.min(ay, by) > screen[3]) continue;
       const path = paths[(small ? 2 : 0) + Number(Boolean(access & bit))];
@@ -585,7 +681,7 @@
 
   function drawFlatBuildings(ctx, buildings, p) {
     const path = new Path2D();
-    for (const { building } of buildings) appendRing(path, building.ring, p.pixel);
+    for (const { building } of buildings) appendRing(path, building.ring, p);
     ctx.fillStyle = colors.building;
     ctx.strokeStyle = colors.buildingLine;
     ctx.lineWidth = .55;
@@ -593,9 +689,11 @@
     ctx.stroke(path);
   }
 
-  function appendRing(path, ring, project) {
-    for (let i = 0; i < ring.length; i += 1) {
-      const [x, y] = project(ring[i]);
+  function appendRing(path, ring, p) {
+    const projected = p.projectRing ? p.projectRing(ring) : ring.map(point => p.pixel(point));
+    if (projected.length < 3) return;
+    for (let i = 0; i < projected.length; i += 1) {
+      const [x, y] = projected[i];
       if (i === 0) path.moveTo(x, y);
       else path.lineTo(x, y);
     }
@@ -611,13 +709,12 @@
         "global-village", "wict", "chengze", "changchun", "weixiu", "yandong", "changchun-new", "zhongguanyuan-north", "zhongguanyuan-south", "nsd"]);
     const dorms = p.scale > 1.6 && !fit ? [placeById.get("dorm-45a"), placeById.get("dorm-45b"), placeById.get("dorm-45")].filter(Boolean) : [];
     const occupants = [];
-    for (const place of [...dorms, ...campusLabels.filter(place => !dorms.includes(place))]) {
-      if (!names.has(place.id) && !(p.scale > .9 && !fit)) continue;
-      const label = place.id === "library" ? "图书馆" : place.id === "teaching-2" ? "二教" : place.name;
-      const [x, y] = p.pixel(place.position);
+    function drawLabel(label, point) {
+      if (p.isBehind?.(point)) return;
+      const [x, y] = p.pixel(point);
       const half = ctx.measureText(label).width / 2;
       const box = [x - half - 5, y - 8, x + half + 5, y + 8];
-      if (x < 10 || x > p.width - 10 || y < 10 || y > p.height - 10 || occupants.some(other => box[0] < other[2] && box[2] > other[0] && box[1] < other[3] && box[3] > other[1])) continue;
+      if (x < 10 || x > p.width - 10 || y < 10 || y > p.height - 10 || occupants.some(other => overlaps(box, other))) return;
       occupants.push(box);
       ctx.lineWidth = 3.6;
       ctx.strokeStyle = "#fffdf5";
@@ -625,7 +722,17 @@
       ctx.fillStyle = colors.ink;
       ctx.fillText(label, x, y);
     }
-    if (lakeLabel) {
+    for (const place of [...dorms, ...campusLabels.filter(place => !dorms.includes(place))]) {
+      if (!names.has(place.id) && !(p.scale > .9 && !fit)) continue;
+      const label = place.id === "library" ? "图书馆" : place.id === "teaching-2" ? "二教" : place.name;
+      drawLabel(label, place.position);
+    }
+    if (!fit && p.scale > .62) {
+      for (const { venue, box: [w, s, e, n] } of sports) {
+        if (venue.name && Math.max(e - w, n - s) * p.scale >= 22) drawLabel(venue.name, [(w + e) / 2, (s + n) / 2]);
+      }
+    }
+    if (lakeLabel && !p.isBehind?.(lakeLabel)) {
       const [x, y] = p.pixel(lakeLabel);
       ctx.fillStyle = "#2f687c";
       ctx.font = fit ? "11px system-ui, sans-serif" : "600 13px system-ui, sans-serif";
@@ -680,58 +787,10 @@
     ctx.fillText(label, x, y);
   }
 
-  function paintPreview(ctx, raster, p) {
-    const previous = raster.layer;
-    if (!previous.tilt && !p.tilt) {
-      const [left, top] = p.pixel(previous.world([0, 0]));
-      const scale = p.scale / previous.scale;
-      ctx.drawImage(raster.canvas, left, top, previous.width * scale, previous.height * scale);
-      return;
-    }
-    const slices = 3;
-    const mesh = [];
-    for (let y = 0; y <= slices; y += 1) {
-      const row = [];
-      for (let x = 0; x <= slices; x += 1) {
-        const from = [previous.width * x / slices, previous.height * y / slices];
-        const to = p.pixel(previous.world(from));
-        row.push({ from, to });
-      }
-      mesh.push(row);
-    }
-    for (let y = 0; y < slices; y += 1) {
-      for (let x = 0; x < slices; x += 1) {
-        const a = mesh[y][x], b = mesh[y][x + 1], c = mesh[y + 1][x + 1], d = mesh[y + 1][x];
-        paintTriangle(ctx, raster, a, b, c);
-        paintTriangle(ctx, raster, a, c, d);
-      }
-    }
-  }
-
-  function paintTriangle(ctx, raster, a, b, c) {
-    const [x0, y0] = a.from;
-    const [x1, y1] = b.from;
-    const [x2, y2] = c.from;
-    const [u0, v0] = a.to;
-    const [u1, v1] = b.to;
-    const [u2, v2] = c.to;
-    if (![u0, v0, u1, v1, u2, v2].every(Number.isFinite)) return;
-    const dx1 = x1 - x0, dy1 = y1 - y0, dx2 = x2 - x0, dy2 = y2 - y0;
-    const det = dx1 * dy2 - dx2 * dy1;
-    const xx = ((u1 - u0) * dy2 - (u2 - u0) * dy1) / det;
-    const xy = ((u2 - u0) * dx1 - (u1 - u0) * dx2) / det;
-    const yx = ((v1 - v0) * dy2 - (v2 - v0) * dy1) / det;
-    const yy = ((v2 - v0) * dx1 - (v1 - v0) * dx2) / det;
-    ctx.save();
-    ctx.beginPath();
-    ctx.moveTo(u0, v0);
-    ctx.lineTo(u1, v1);
-    ctx.lineTo(u2, v2);
-    ctx.closePath();
-    ctx.clip();
-    ctx.transform(xx, yx, xy, yy, u0 - x0 * xx - y0 * xy, v0 - x0 * yx - y0 * yy);
-    ctx.drawImage(raster.canvas, 0, 0, raster.layer.width, raster.layer.height);
-    ctx.restore();
+  function basemapTranslation(previous, p) {
+    const [left, top] = p.pixel(previous.layer.world([0, 0]));
+    if (left > 0 || top > 0 || left + previous.layer.width < p.width || top + previous.layer.height < p.height) return null;
+    return [left, top];
   }
 
   function renderMap(surface, algorithmId, fit = false) {
@@ -748,26 +807,37 @@
     const result = computed?.results.find(item => item.id === algorithmId) ?? (!fit && selectedResult());
     const count = result ? shownFrame(result) : 0;
     const showTrace = fit || $("algorithm-details").open;
-    const key = basemapKey(p, fit, ratio);
     const previous = !fit && baseLayers.get(surface);
-    const preview = Boolean(cameraInMotion && previous && previous.key !== key && previous.ratio === ratio
-      && previous.mode === state.mode && previous.width === p.width && previous.height === p.height);
+    // Raster reuse is limited to a pure 2D translation at unchanged scale.
+    const sameFlatScale = previous && !previous.layer.tilt && !p.tilt && previous.layer.scale === p.scale
+      && previous.ratio === ratio && previous.mode === state.mode && previous.width === p.width && previous.height === p.height;
+    const overscan = !fit && !p.tilt ? Math.ceil(Math.min(p.width, p.height) * .16 * ratio) / ratio : 0;
+    const key = basemapKey(p, fit, ratio, overscan);
+    const translation = cameraInMotion && sameFlatScale && previous.overscan && previous.key !== key
+      ? basemapTranslation(previous, p) : null;
+    const preview = Boolean(translation);
     const old = rendered.get(surface);
     if (old?.key === key && old.preview === preview && old.result === result && old.count === count
       && old.showTrace === showTrace && old.start === byRole.start && old.end === byRole.end) return;
     rendered.set(surface, { key, preview, result, count, showTrace, start: byRole.start, end: byRole.end });
     const ctx = surface.getContext("2d");
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-    if (preview) {
-      ctx.fillStyle = colors.canvas;
-      ctx.fillRect(0, 0, p.width, p.height);
-      paintPreview(ctx, previous, p);
+    if (translation) {
+      ctx.drawImage(previous.canvas, ...translation, previous.canvas.width / ratio, previous.canvas.height / ratio);
     } else {
-      const raster = staticLayer(surface, p, fit, ratio);
-      ctx.drawImage(raster.canvas, -raster.overscan, -raster.overscan, raster.layer.width, raster.layer.height);
+      const raster = staticLayer(surface, p, fit, ratio, overscan);
+      ctx.drawImage(raster.canvas, -raster.overscan, -raster.overscan, raster.canvas.width / ratio, raster.canvas.height / ratio);
     }
+    drawNames(ctx, p, fit);
     const projected = [];
-    const px = node => projected[node] ??= p.pixel(computed.nodes[node].slice(1));
+    const point = node => computed.nodes[node].slice(1);
+    const px = node => projected[node] ??= p.pixel(point(node));
+    function appendLine(from, to) {
+      const line = p.tilt && p.projectSegment ? p.projectSegment(point(from), point(to)) : [px(from), px(to)];
+      if (!line) return;
+      ctx.moveTo(...line[0]);
+      ctx.lineTo(...line[1]);
+    }
     if (result) {
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
@@ -776,8 +846,7 @@
         for (let i = 0; i < count; i += 1) {
           const [node, parent, branch] = result.trace[i];
           if (branch !== side || parent < 0) continue;
-          ctx.moveTo(...px(parent));
-          ctx.lineTo(...px(node));
+          appendLine(parent, node);
         }
         ctx.strokeStyle = side === 0 ? colors.forward : colors.reverse;
         ctx.lineWidth = fit ? 1.6 : 2.2;
@@ -787,7 +856,7 @@
         ctx.setLineDash([]);
       }
       ctx.globalAlpha = 1;
-      if (showTrace && count > 0 && count < result.trace.length) {
+      if (showTrace && count > 0 && count < result.trace.length && !p.isBehind?.(point(result.trace[count - 1][0]))) {
         const [node] = result.trace[count - 1];
         ctx.beginPath();
         ctx.arc(...px(node), fit ? 3.1 : 4.5, 0, Math.PI * 2);
@@ -795,7 +864,10 @@
         ctx.fill();
       }
       if (count >= result.trace.length && result.path.length > 1) {
-        newPath(ctx, result.path, px);
+        if (p.tilt && p.projectSegment) {
+          ctx.beginPath();
+          for (let i = 1; i < result.path.length; i += 1) appendLine(result.path[i - 1], result.path[i]);
+        } else newPath(ctx, result.path, px);
         ctx.strokeStyle = "#fffef5";
         ctx.lineWidth = fit ? 7.5 : 11;
         ctx.stroke();
@@ -805,8 +877,10 @@
         if (!fit) drawSignals(ctx, p, routeSignals(result));
       }
     }
-    if (byRole.start) drawMarker(ctx, computed ? px(computed.startNode) : p.pixel(byRole.start.point), "起");
-    if (byRole.end) drawMarker(ctx, computed ? px(computed.endNode) : p.pixel(byRole.end.point), "终");
+    const startPoint = computed ? point(computed.startNode) : byRole.start?.point;
+    const endPoint = computed ? point(computed.endNode) : byRole.end?.point;
+    if (startPoint && !p.isBehind?.(startPoint)) drawMarker(ctx, p.pixel(startPoint), "起");
+    if (endPoint && !p.isBehind?.(endPoint)) drawMarker(ctx, p.pixel(endPoint), "终");
   }
 
   function draw() {
@@ -1022,7 +1096,6 @@
       $(role + "-input").value = "";
       closeSearch(role);
     }
-    $("algorithm-details").open = false;
     if (state.view !== "map") setView("map");
     state.street?.setRoute([]);
     resetResult();
@@ -1067,13 +1140,12 @@
   });
   $("algorithm-group").addEventListener("click", event => {
     const value = event.target.closest("[data-algorithm]")?.dataset.algorithm;
-    if (!algorithms[value] || value === state.algorithm || !state.computed?.results.some(item => item.id === value)) return;
-    cancelAnimation();
+    if (!algorithms[value]) return;
     state.algorithm = value;
-    state.frame = longest();
     buttonGroup("algorithm-group", "algorithm", value);
     updateStreet();
-    draw();
+    if (state.computed && state.view === "map" && $("algorithm-details").open) playSearch(true);
+    else finishSearch();
   });
   $("view-group").addEventListener("click", event => {
     const value = event.target.closest("[data-view]")?.dataset.view;
@@ -1100,7 +1172,19 @@
   }
   $("replay").addEventListener("click", toggleReplay);
   $("compare-play").addEventListener("click", toggleReplay);
-  $("algorithm-details").addEventListener("toggle", draw);
+  $("algorithm-details").addEventListener("toggle", () => {
+    if (state.view !== "map") return;
+    if ($("algorithm-details").open && state.computed) playSearch(true);
+    else finishSearch();
+  });
+  for (const control of document.querySelectorAll("[data-play-speed]")) {
+    control.addEventListener("change", event => {
+      const value = event.target.value;
+      state.playSpeed = Number(value);
+      for (const selector of document.querySelectorAll("[data-play-speed]")) selector.value = value;
+      if (state.animation) playSearch();
+    });
+  }
   $("step").addEventListener("click", () => { cancelAnimation(); state.frame = state.frame >= longest() ? 1 : state.frame + 1; draw(); });
   $("scrub").addEventListener("input", event => { cancelAnimation(); state.frame = Number(event.target.value); draw(); });
   $("street-play").addEventListener("click", event => {

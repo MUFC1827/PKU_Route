@@ -311,6 +311,15 @@
     for (const park of data.parks || []) {
       polygon(ground, cleanedRing(park.ring || park), -0.053, colors.park);
     }
+    const courtColors = {
+      soccer: [0.49, 0.63, 0.46], football: [0.49, 0.63, 0.46],
+      basketball: [0.66, 0.52, 0.47], tennis: [0.47, 0.61, 0.59],
+      running: [0.64, 0.50, 0.46], track: [0.64, 0.50, 0.46]
+    };
+    for (const field of data.sports || []) {
+      const kind = field.kind?.split(";")[0];
+      polygon(ground, cleanedRing(field.ring), -0.043, courtColors[kind] || [0.55, 0.65, 0.50]);
+    }
     const water = (data.water || []).map((feature) => cleanedRing(feature.ring || feature));
     for (const ring of water) {
       polygon(ground, ring, -0.034, colors.water);

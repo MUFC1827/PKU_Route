@@ -1,6 +1,6 @@
 # 燕园寻路实验室 · YanyuanRouteLab
 
-面向第一次在北京大学燕园校区和周边园区找路的同学。选择起终点、出行模式和优化目标，查看路线和六种算法各自的搜索过程。燕园主校区使用朱红实线和浅粉底色，北大独立园区使用琥珀色虚线和浅米底色。底图保留校区附近的主要公共连接道路，以淡灰线绘制。跨园区路线仍可使用完整路网，选中路线会显示经过的校外路段。
+面向第一次在北京大学燕园校区和周边园区找路的同学。选择起终点、出行模式和优化目标，查看路线和六种算法各自的搜索过程。北大园区用统一底色展示。园区之间的同色连接带是沿真实步行边绘制的示意，地图边界仍依据已核对的园区轮廓，通行权限仍由完整路网决定。
 
 [打开燕园寻路实验室](https://mufc1827.github.io/PKU_Route/)
 
@@ -18,7 +18,7 @@
 2. 双击 `dist/index.html`，用支持 JavaScript 的现代浏览器打开。演示使用随项目分发的快照和前端文件，评阅时无需 API 密钥或下载底图。
 3. 从地点列表选择起点和终点，或直接在地图上取点。选择步行、骑行或驾车，再选择最短距离或预计用时。用「清空」开始下一次查询，常用起点仍可从本机恢复。
 4. 地图支持滚轮、双指捏合与双击缩放。默认视角随放大逐渐倾斜，也可从右下角切换固定的二维或立体视角。由地图进入街景后，可拖动改变视角，聚焦画布后用方向键或 WASD 移动，也可沿路线播放。
-5. 「算法对照」可分别查看六种算法的结果和搜索过程。每个面板在该算法结束时显示自己的路径和统计结果，并停止更新搜索状态。
+5. 打开「搜索设置」时，确定两个端点或点击算法会开始回放。收起设置时，选好地点即可直接查看路线。「算法对照」共用播放速度，每个面板在该算法结束时显示自己的路径和统计结果。
 
 最小复现示例可从校园西门选到图书馆附近，先查看步行最短距离，再查看同一对端点的骑行或驾车结果。某些模式下道路受限或终点附近没有合法连接时，界面可以返回不可达。
 
@@ -39,10 +39,10 @@
 
 ## 验证与复现
 
-在项目根目录运行两组路由测试。区域版本在 Node.js 24.19.0 通过 27 项测试。浏览器演示与命令行测试可以独立打开。
+在项目根目录运行两组路由测试。浏览器演示与命令行测试可以独立打开。
 
 ```text
-node --test tests/routing.test.cjs tests/campus.test.cjs
+node --test tests/routing.test.cjs tests/campus.test.cjs tests/atlas.test.cjs
 node tests/benchmark.cjs
 ```
 
@@ -53,7 +53,7 @@ node tests/benchmark.cjs
 
 ## 数据来源与精度
 
-- 建筑轮廓、路网和地物来自 2026-12-11 的 OpenStreetMap 区域快照，完整路径图含 5,913 个路网节点、6,746 个道路分段。默认底图按 14 个北大地块轮廓裁切，绘制其中 2,419 个道路分段和 399 个楼体轮廓。共有 61 个可查地点。路网保留 124 个已标注的交通信号节点，默认显示校内节点，路线使用的校外信号节点随路线出现。署名为 © OpenStreetMap contributors，衍生路网数据遵循 ODbL。 [燕园边界](https://www.openstreetmap.org/way/1330709889) · [OpenStreetMap 许可与署名](https://www.openstreetmap.org/copyright) · [信号节点定义](https://wiki.openstreetmap.org/wiki/Tag:highway%3Dtraffic_signals)
+- 建筑轮廓、路网和地物来自 2026-12-11 的 OpenStreetMap 区域快照，完整路径图含 5,913 个路网节点、6,746 个道路分段。默认底图按 14 个北大地块轮廓裁切，绘制其中 2,419 个道路分段和 399 个楼体轮廓。另保留 14 处有实际映射轮廓的体育场地，球场标线为示意。共有 67 个可查地点。路网保留 124 个已标注的交通信号节点，默认显示校内节点，路线使用的校外信号节点随路线出现。署名为 © OpenStreetMap contributors，衍生路网数据遵循 ODbL。 [燕园边界](https://www.openstreetmap.org/way/1330709889) · [OpenStreetMap 许可与署名](https://www.openstreetmap.org/copyright) · [信号节点定义](https://wiki.openstreetmap.org/wiki/Tag:highway%3Dtraffic_signals)
 - 燕园主校区围界与北大独立园区使用不同样式。国家发展研究院的现行导航点是西侧的**承泽园院区**，朗润园则落在燕园主校区围界内。物理学院、化学院、燕东新园工学院等相应教学用地按独立地块绘制。校方资料用于核对地块归属和名称，边界形状取自对照后的 OSM 轮廓。 [北大海淀本部用地规划](https://zys.pku.edu.cn/web_zys/htmlsub/h30.html) · [国发院承泽园与朗润园说明](https://nsd.pku.edu.cn/czy/czyjctj/515984.htm) · [燕东新园官方说明](https://zwb.pku.edu.cn/zwdt/xwdt/50120zwb377789.htm)
 - 45 楼、45 甲楼和 45 乙楼为独立建筑及搜索目标。两栋带甲乙后缀的楼使用各自的 OSM 轮廓；端点接到附近可通行道路。 [北大学生公寓楼栋资料](https://dorm.pku.edu.cn/guide/xsgy_fw/ggylpmt/index2.htm) · [45甲楼轮廓](https://www.openstreetmap.org/way/272303337) · [45乙楼轮廓](https://www.openstreetmap.org/way/272303338)
 - 校方资料用于核对正式命名、园区相对位置和通行规则。按现有西门步行出入口与校方说明，把连接该处的三个已绘制连接段加入步行图。王选所的标点为根据所方示意图核对的道路附近参考点。现场门禁、施工和活动管制以校方公告为准。 [北大燕园导览](https://www.pku.edu.cn/visit.html#p2) · [西门通行资料](https://news.pku.edu.cn/mtbdnew/284-199411.htm) · [王选所交通示意](https://wict.pku.edu.cn/gywm/lxwm1/index.htm) · [北大保卫部校园交通](https://bwb.pku.edu.cn/ywbl/xyjt/)

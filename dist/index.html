@@ -11,6 +11,7 @@
   <script defer src="routing.js"></script>
   <script defer src="atlas.js"></script>
   <script defer src="street.js"></script>
+  <script defer src="sports.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body>
@@ -36,7 +37,7 @@
       <div class="map-legend" aria-label="地图图例">
         <span title="燕园主校区范围"><i class="legend-campus" aria-hidden="true"></i>燕园主校区</span>
         <span title="北大独立园区，包括国发院承泽园院区"><i class="legend-parcel" aria-hidden="true"></i>北大独立园区</span>
-        <span title="连通北大各园区的周边公共道路"><i class="legend-context" aria-hidden="true"></i>连接道路</span>
+        <span title="沿实际可通行路线绘制的示意连接带，不代表校区产权范围"><i class="legend-campus-link" aria-hidden="true"></i>园区连接带（示意）</span>
         <span><i class="legend-route" aria-hidden="true"></i>路线</span>
         <span title="步行模式可在允许通行的小路上选点"><i class="legend-footpath" aria-hidden="true"></i>步行小径</span>
         <span><i class="legend-signal" aria-hidden="true"></i>交通信号灯</span>
@@ -115,7 +116,7 @@
         <p id="result-detail" class="result-detail"></p>
       </section>
 
-      <details id="algorithm-details" class="route-disclosure algorithm-controls" hidden>
+      <details id="algorithm-details" class="route-disclosure algorithm-controls">
         <summary>搜索设置</summary>
         <div id="algorithm-group" class="segmented algorithm-group" aria-label="路线使用的算法" role="group">
           <button type="button" data-algorithm="alt" aria-pressed="false">地标 A*</button>
@@ -129,6 +130,9 @@
           <button type="button" id="replay" class="primary-button">播放搜索</button>
           <button type="button" id="step" class="outline-button">单步</button>
           <input type="range" id="scrub" aria-label="搜索进度" min="0" max="0" value="0">
+          <select data-play-speed aria-label="搜索播放速度">
+            <option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option>
+          </select>
         </div>
         <p id="progress" class="progress"></p>
       </details>
@@ -149,6 +153,9 @@
             <button type="button" data-filter="weighted" aria-pressed="false">最短路</button>
             <button type="button" data-filter="traversal" aria-pressed="false">遍历</button>
           </div>
+          <select data-play-speed aria-label="对照播放速度">
+            <option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option>
+          </select>
           <button type="button" id="compare-play" class="primary-button">播放对照</button>
         </div>
       </div>
