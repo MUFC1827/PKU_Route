@@ -21,8 +21,13 @@ const presets = [
   ["南门 → 小东门", "gate-south", "gate-east-small"],
   ["新太阳 → 理教", "newsun", "science"],
   ["农园 → 百讲", "nongyuan", "hall"],
-  ["光华2 → 家园", "guanghua-2", "jiayuan"]
+  ["光华2 → 家园", "guanghua-2", "jiayuan"],
+  ["中关新园 → 二教", "global-village", "teaching-2"],
+  ["王选所 → 东南门", "wict", "gate-southeast"],
+  ["承泽园 → 西门", "chengze", "gate-west"],
+  ["畅春园 → 图书馆", "changchun", "library"]
 ];
+const exactAlgorithms = new Set(["dijkstra", "astar", "bidirectional", "alt"]);
 
 function placeById(id) {
   const place = campus.places.find(item => item.id === id);
@@ -70,9 +75,9 @@ function checkRoute(result, run, start, end, bit) {
   assert.ok(Number.isFinite(result.seconds) && result.seconds > 0);
 }
 
-test("bundled campus map has 41 unique points of interest and the expected dorm aliases", () => {
-  assert.equal(campus.places.length, 41);
-  assert.equal(new Set(campus.places.map(item => item.id)).size, 41);
+test("bundled regional map has unique points of interest and preserves dorm aliases", () => {
+  assert.ok(campus.places.length >= 57);
+  assert.equal(new Set(campus.places.map(item => item.id)).size, campus.places.length);
   for (const place of campus.places) {
     assert.ok(place.name.length && place.position.every(Number.isFinite));
     assert.ok(place.anchors.length && place.anchors.every(anchor => anchor.every(Number.isFinite)));
@@ -87,6 +92,44 @@ test("bundled campus map has 41 unique points of interest and the expected dorm 
   assert.ok(placeById("teaching-2").aliases.includes("二教"));
   assert.ok(placeById("science").aliases.includes("理教"));
   assert.ok(placeById("hall").aliases.includes("百讲"));
+  assert.ok(placeById("wict").aliases.includes("王选所"));
+  assert.equal(placeById("wict").knownEntrance, false);
+  assert.ok(campus.areas.some(area => area.id === "chengze" && area.ring.length > 3));
+  assert.ok(campus.areas.some(area => area.id === "changchun" && area.ring.length > 3));
+  assert.ok(campus.areas.some(area => area.id === "global-village" && area.ring.length > 3));
+});
+
+test("regional signals and building calibration remain grounded in sourced coordinates", () => {
+  const west = Math.min(...campus.coverage.map(p => p[0]));
+  const east = Math.max(...campus.coverage.map(p => p[0]));
+  const south = Math.min(...campus.coverage.map(p => p[1]));
+  const north = Math.max(...campus.coverage.map(p => p[1]));
+  assert.ok(campus.signals.length > 100);
+  assert.equal(new Set(campus.signals.map(signal => signal.id)).size, campus.signals.length);
+  assert.ok(campus.signals.every(({x, y}) => x >= west && x <= east && y >= south && y <= north));
+  assert.ok(campus.trees.length > 0);
+  const pagoda = campus.buildings.find(building => building.name === "博雅塔");
+  assert.equal(pagoda.height, 37);
+  assert.equal(pagoda.tiers, 13);
+  assert.equal(pagoda.heightBasis, "pku-heritage");
+});
+
+test("campus footpaths are selectable for pedestrians and excluded from cycling and driving", () => {
+  const smallPaths = campus.edges.filter(edge => ["path", "footway", "steps", "pedestrian", "track"].includes(edge[5]));
+  assert.ok(smallPaths.length > 1000);
+  assert.ok(smallPaths.every(([, , , forward, reverse]) => (forward | reverse) === 1));
+  const candidate = smallPaths.find(edge => edge[5] === "path" && edge[2] > 12);
+  assert.ok(candidate);
+  const [from, to] = candidate;
+  const [, x1, y1] = campus.nodes[from];
+  const [, x2, y2] = campus.nodes[to];
+  const midpoint = [(x1 + x2) / 2, (y1 + y2) / 2];
+  const walked = snap(campus, ...midpoint, "walk");
+  assert.ok(walked.distance < 0.001);
+  assert.equal(campus.edges[walked.edge][5], "path");
+  for (const mode of ["bike", "car"]) {
+    assert.notEqual(snap(campus, ...midpoint, mode).edge, walked.edge);
+  }
 });
 
 for (const [label, originId, destinationId] of presets) {
@@ -101,11 +144,13 @@ for (const [label, originId, destinationId] of presets) {
       for (const objective of ["distance", "time"]) {
         const run = compute(campus, { start, end, mode, objective });
         const [reference] = run.results;
-        assert.equal(run.results.length, 3);
+        assert.equal(run.results.length, 6);
         assert.ok(reference.cost > 0, `${mode} ${objective} requires a nonempty trip`);
+        const bfs = run.results.find(result => result.id === "bfs");
         for (const result of run.results) {
           checkRoute(result, run, start, end, bit);
-          close(result.cost, reference.cost, `${mode} ${objective} agreement for ${result.id}`);
+          if (exactAlgorithms.has(result.id)) close(result.cost, reference.cost, `${mode} ${objective} agreement for ${result.id}`);
+          assert.ok(bfs.path.length <= result.path.length, `BFS must minimize hops against ${result.id}`);
           close(result.cost, objective === "distance" ? result.distance : result.seconds, "reported objective");
         }
       }
@@ -141,8 +186,8 @@ test("handles real disconnected components and mode-dependent reachability", () 
   // These are graph-node fixtures. Landmark routing may instead snap to a
   // different nearby edge that permits travel in the selected mode.
   const eastGate = osmNode("2748949454");
-  const detached = osmNode("1422005383");
-  const pedestrianConnection = osmNode("4915767664");
+  const detached = osmNode("1295880136");
+  const pedestrianConnection = osmNode("1293134717");
   for (const { mode, bit } of modes) {
     for (const [source, expected] of [[detached, false], [pedestrianConnection, mode === "walk"]]) {
       assert.equal(reachability(source, bit).has(eastGate), expected);
@@ -150,7 +195,7 @@ test("handles real disconnected components and mode-dependent reachability", () 
         const { results } = compute(campus, { start: { node: source }, end: { node: eastGate }, mode, objective });
         for (const result of results) {
           if (expected) {
-            close(result.cost, results[0].cost, "reachable modes agree on optimal cost");
+            if (exactAlgorithms.has(result.id)) close(result.cost, results[0].cost, "exact algorithms agree on optimal cost");
             assert.equal(result.path.at(-1), eastGate);
           } else {
             assert.equal(result.cost, Infinity);

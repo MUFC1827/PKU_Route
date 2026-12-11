@@ -5,13 +5,17 @@
   const defaultPitch = -0.09;
   const sky = [0.75, 0.85, 0.89];
   const colors = {
-    outside: [0.67, 0.73, 0.65],
+    outside: [0.70, 0.74, 0.70],
+    town: [0.72, 0.73, 0.67],
     campus: [0.66, 0.74, 0.59],
+    park: [0.60, 0.69, 0.53],
     water: [0.37, 0.59, 0.64],
     street: [0.40, 0.44, 0.43],
     streetEdge: [0.56, 0.60, 0.51],
     footway: [0.68, 0.65, 0.56],
     footwayEdge: [0.74, 0.72, 0.63],
+    cycleway: [0.54, 0.58, 0.55],
+    stairTread: [0.56, 0.52, 0.44],
     route: [0.06, 0.63, 0.40],
     routeEdge: [0.82, 0.99, 0.89],
     marker: [0.96, 0.77, 0.31]
@@ -131,14 +135,51 @@
     });
   }
 
-  function buildingMesh(mesh, building, index) {
+  function stairTreads(mesh, a, b, width) {
+    const length = distance(a, b);
+    if (length < 0.28) return;
+    const dx = (b[1] - a[1]) / length * width * 0.46;
+    const dy = (a[0] - b[0]) / length * width * 0.46;
+    for (let offset = 0.33; offset < length - 0.15; offset += 0.47) {
+      const [x, y] = mixPoint(a, b, offset / length);
+      ribbon(mesh, [x - dx, y - dy], [x + dx, y + dy], 0.082, 0.016, colors.stairTread);
+    }
+  }
+
+  function pagodaMesh(mesh, levels) {
+    const palette = {
+      stone: [0.60, 0.51, 0.43], rim: [0.41, 0.34, 0.29],
+      eave: [0.51, 0.43, 0.34], cap: [0.48, 0.39, 0.31]
+    };
+    for (let level = 1; level < levels.length; level++) {
+      const base = levels[level - 1], top = levels[level];
+      for (let i = 0; i < base.ring.length; i++) {
+        const next = (i + 1) % base.ring.length;
+        const color = shade(palette[top.tone], 0.90 + 0.16 * Math.cos(i * 2 * Math.PI / base.ring.length));
+        vertex(mesh, base.ring[i], base.height, color);
+        vertex(mesh, base.ring[next], base.height, color);
+        vertex(mesh, top.ring[i], top.height, color);
+        vertex(mesh, base.ring[next], base.height, color);
+        vertex(mesh, top.ring[next], top.height, color);
+        vertex(mesh, top.ring[i], top.height, color);
+      }
+    }
+    const top = levels[levels.length - 1];
+    polygon(mesh, top.ring, top.height, palette.cap);
+  }
+
+  function buildingMesh(mesh, building, index, windowsOnly = false) {
+    if (building.shape === "pagoda" && window.YanyuanAtlas?.pagodaProfile) {
+      if (!windowsOnly) pagodaMesh(mesh, window.YanyuanAtlas.pagodaProfile(building));
+      return;
+    }
     const ring = cleanedRing(building.ring);
     if (ring.length < 3) return;
     const height = clamp(Number(building.height) || 9, 3, 90);
     const orientation = signedArea(ring) >= 0 ? 1 : -1;
     const brick = wallColors[index % wallColors.length];
     const roof = shade(brick, index % 4 ? 0.88 : 0.72);
-    polygon(mesh, ring, height, roof);
+    if (!windowsOnly) polygon(mesh, ring, height, roof);
     for (let i = 0; i < ring.length; i++) {
       const a = ring[i];
       const b = ring[(i + 1) % ring.length];
@@ -146,9 +187,12 @@
       if (length < 0.025) continue;
       const nx = (b[1] - a[1]) * orientation / length;
       const ny = (a[0] - b[0]) * orientation / length;
-      const face = shade(brick, 0.91 + 0.15 * (nx * 0.53 + ny * 0.85));
-      wall(mesh, a, b, 0.01, height, face);
-      wall(mesh, a, b, height - 0.31, height + 0.08, roof);
+      if (!windowsOnly) {
+        const face = shade(brick, 0.91 + 0.15 * (nx * 0.53 + ny * 0.85));
+        wall(mesh, a, b, 0.01, height, face);
+        wall(mesh, a, b, height - 0.31, height + 0.08, roof);
+        continue;
+      }
       if (length < 5.1 || height < 4.8) continue;
       const rowCount = Math.min(10, Math.max(1, Math.floor((height - 1.2) / 3.05)));
       const columnCount = Math.min(34, Math.floor(length / 2.7));
@@ -181,26 +225,6 @@
     return coordinates;
   }
 
-  function contains(ring, point) {
-    let inside = false;
-    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-      const [ax, ay] = ring[i];
-      const [bx, by] = ring[j];
-      if ((ay > point[1]) !== (by > point[1])
-        && point[0] < (bx - ax) * (point[1] - ay) / (by - ay) + ax) inside = !inside;
-    }
-    return inside;
-  }
-
-  function distanceToRoad(point, road) {
-    const dx = road.b[0] - road.a[0];
-    const dy = road.b[1] - road.a[1];
-    const lengthSquared = dx * dx + dy * dy;
-    const ratio = lengthSquared
-      ? clamp(((point[0] - road.a[0]) * dx + (point[1] - road.a[1]) * dy) / lengthSquared, 0, 1) : 0;
-    return distance(point, mixPoint(road.a, road.b, ratio));
-  }
-
   function treeMesh(mesh, point, scale, index) {
     const trunk = circle(point, 0.14 * scale, 6);
     for (let side = 0; side < trunk.length; side++) {
@@ -225,34 +249,6 @@
     }
   }
 
-  function planting(mesh, roads, boundary, buildings, water) {
-    if (!boundary.length) return;
-    const planted = [];
-    const buildingBoxes = buildings.filter((building) => building.ring && building.ring.length)
-      .map(({ring}) => ring.reduce((box, [x, y]) => [
-        Math.min(box[0], x), Math.max(box[1], x), Math.min(box[2], y), Math.max(box[3], y)
-      ], [Infinity, -Infinity, Infinity, -Infinity]));
-    for (const [index, road] of roads.entries()) {
-      if (!road.street) continue;
-      const length = distance(road.a, road.b);
-      const dx = (road.b[1] - road.a[1]) * 5.25 / length;
-      const dy = (road.a[0] - road.b[0]) * 5.25 / length;
-      for (let offset = 3 + index % 9; offset < length - 2; offset += 15) {
-        const center = mixPoint(road.a, road.b, offset / length);
-        const side = (index + Math.floor(offset / 15)) % 2 ? 1 : -1;
-        const point = [center[0] + side * dx, center[1] + side * dy];
-        if (!contains(boundary, point) || water.some((ring) => contains(ring, point))) continue;
-        if (buildingBoxes.some(([minX, maxX, minY, maxY]) =>
-          point[0] >= minX - 2.5 && point[0] <= maxX + 2.5
-            && point[1] >= minY - 2.5 && point[1] <= maxY + 2.5)) continue;
-        if (planted.some((other) => distance(point, other) < 6.8)) continue;
-        if (roads.some((other) => distanceToRoad(point, other) < other.width / 2 + 1.2)) continue;
-        planted.push(point);
-        treeMesh(mesh, point, 0.84 + (index % 7) * 0.045, index);
-      }
-    }
-  }
-
   function buildScene(data) {
     const mesh = [];
     const nodes = nodeCoordinates(data.nodes || []);
@@ -264,27 +260,33 @@
       [x - extent, y - extent], [x + extent, y - extent],
       [x + extent, y + extent], [x - extent, y + extent]
     ], -0.11, colors.outside);
-    polygon(mesh, boundary, -0.075, colors.campus);
+    polygon(mesh, cleanedRing(data.coverage), -0.091, colors.town);
+    polygon(mesh, boundary, -0.073, colors.campus);
+    for (const park of data.parks || []) {
+      polygon(mesh, cleanedRing(park.ring || park), -0.053, colors.park);
+    }
     const water = (data.water || []).map((feature) => cleanedRing(feature.ring || feature));
     for (const ring of water) {
       polygon(mesh, ring, -0.034, colors.water);
     }
 
     const junctions = new Map();
-    const roads = [];
-    const wideRoads = new Set(["service", "residential", "unclassified", "tertiary", "living_street"]);
+    const wideRoads = new Set(["service", "residential", "unclassified", "living_street"]);
+    const mainRoads = new Set(["motorway", "trunk", "primary", "secondary", "tertiary"]);
     for (const [aId, bId, , , , highway] of data.edges || []) {
       const a = nodes.get(aId);
       const b = nodes.get(bId);
       if (!a || !b) continue;
-      const street = wideRoads.has(highway);
-      const width = street ? 5.4 : (highway === "pedestrian" ? 3.4 : 2.15);
-      const surface = street ? colors.street : colors.footway;
+      const major = mainRoads.has((highway || "").replace(/_link$/, ""));
+      const street = major || wideRoads.has(highway);
+      const bike = highway === "cycleway";
+      const width = major ? 8.2 : street ? 5.4 : highway === "pedestrian" ? 3.4 : bike ? 2.8 : 2.15;
+      const surface = street ? colors.street : bike ? colors.cycleway : colors.footway;
       const border = street ? colors.streetEdge : colors.footwayEdge;
       const elevation = street ? 0.025 : 0.012;
-      roads.push({a, b, width, street});
       ribbon(mesh, a, b, width + 0.38, elevation - 0.004, border);
       ribbon(mesh, a, b, width, elevation, surface);
+      if (highway === "steps") stairTreads(mesh, a, b, width);
       for (const id of [aId, bId]) {
         if (!junctions.has(id) || junctions.get(id).width < width) {
           junctions.set(id, {width, elevation, surface, border});
@@ -293,13 +295,17 @@
     }
     for (const [id, junction] of junctions) {
       const point = nodes.get(id);
-      polygon(mesh, circle(point, junction.width / 2 + 0.19, 8), junction.elevation - 0.004, junction.border);
-      polygon(mesh, circle(point, junction.width / 2, 8), junction.elevation, junction.surface);
+      polygon(mesh, circle(point, junction.width / 2 + 0.19, 6), junction.elevation - 0.004, junction.border);
+      polygon(mesh, circle(point, junction.width / 2, 6), junction.elevation, junction.surface);
     }
     const buildings = data.buildings || [];
     buildings.forEach((building, index) => buildingMesh(mesh, building, index));
-    // Planting is decorative. Building footprints, roads and water provide the map geometry.
-    planting(mesh, roads, boundary, buildings, water);
+    (data.trees || []).forEach(({x, y, height}, index) => {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+      const scale = Number.isFinite(height) && height > 0
+        ? clamp(height / 6.3, 0.35, 4) : 0.84 + (index % 7) * 0.045;
+      treeMesh(mesh, [x, y], scale, index);
+    });
     return mesh;
   }
 
@@ -386,7 +392,7 @@
     const noop = () => {};
     return {
       available: false, setRoute: noop, play: noop, pause: noop, seek: noop, look: noop,
-      resetLook: noop, setSpeed: noop, resize: noop, destroy: noop
+      resetLook: noop, setPose: noop, setSpeed: noop, resize: noop, destroy: noop
     };
   }
 
@@ -422,11 +428,17 @@
       return unavailable();
     }
     const sceneBuffer = gl.createBuffer();
+    const windowBuffer = gl.createBuffer();
     const routeBuffer = gl.createBuffer();
-    const vertices = buildScene(data);
+    const vertices = new Float32Array(buildScene(data));
     gl.bindBuffer(gl.ARRAY_BUFFER, sceneBuffer);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(vertices), gl.STATIC_DRAW);
+    gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
     const sceneCount = vertices.length / 6;
+    const facades = (data.buildings || []).map((building, index) => {
+      const ring = building.ring;
+      const center = ring.reduce(([x, y], [a, b]) => [x + a / ring.length, y + b / ring.length], [0, 0]);
+      return {building, index, center};
+    });
     const positionAttribute = gl.getAttribLocation(program, "aPosition");
     const colorAttribute = gl.getAttribLocation(program, "aColor");
     const uniforms = Object.fromEntries(
@@ -441,6 +453,8 @@
     const keys = new Set();
     const navigationKeys = new Set(["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright"]);
     let routeCount = 0;
+    let windowCount = 0;
+    let windowTile = "";
     let route = [];
     let lengths = [];
     let total = 0;
@@ -450,6 +464,8 @@
     let routeYaw = initial.yaw;
     let yawOffset = 0;
     let pitch = defaultPitch;
+    let altitude = cameraHeight;
+    let descent = null;
     let lens = 1;
     let playing = false;
     let following = true;
@@ -468,8 +484,28 @@
       gl.drawArrays(gl.TRIANGLES, 0, count);
     }
 
+    function visibleWindows() {
+      // Roofs and façades always remain present. Detailed windows are rebuilt
+      // only when the camera enters a new 96-metre tile.
+      const tileSize = 96;
+      const column = Math.floor(camera[0] / tileSize);
+      const row = Math.floor(camera[1] / tileSize);
+      const tile = column + "," + row;
+      if (tile === windowTile) return;
+      windowTile = tile;
+      const center = [(column + 0.5) * tileSize, (row + 0.5) * tileSize];
+      const windows = [];
+      for (const facade of facades) {
+        if (distance(facade.center, center) < 196) buildingMesh(windows, facade.building, facade.index, true);
+      }
+      windowCount = windows.length / 6;
+      gl.bindBuffer(gl.ARRAY_BUFFER, windowBuffer);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(windows), gl.DYNAMIC_DRAW);
+    }
+
     function draw() {
       if (destroyed || !canvas.clientWidth || !canvas.clientHeight) return;
+      visibleWindows();
       const yaw = routeYaw + yawOffset;
       const sy = Math.sin(yaw);
       const cy = Math.cos(yaw);
@@ -481,13 +517,14 @@
       gl.useProgram(program);
       gl.enableVertexAttribArray(positionAttribute);
       gl.enableVertexAttribArray(colorAttribute);
-      gl.uniform3f(uniforms.uCamera, camera[0], cameraHeight, -camera[1]);
+      gl.uniform3f(uniforms.uCamera, camera[0], altitude, -camera[1]);
       gl.uniform3f(uniforms.uRight, cy, 0, sy);
       gl.uniform3f(uniforms.uUp, -sy * sp, cp, cy * sp);
       gl.uniform3f(uniforms.uForward, sy * cp, sp, -cy * cp);
       gl.uniform2f(uniforms.uScale, projectionScale * lens * canvas.height / canvas.width, projectionScale * lens);
       gl.uniform3f(uniforms.uSky, ...sky);
       drawMesh(sceneBuffer, sceneCount);
+      drawMesh(windowBuffer, windowCount);
       drawMesh(routeBuffer, routeCount);
     }
 
@@ -543,6 +580,14 @@
       if (destroyed) return;
       const elapsed = lastFrame ? clamp((time - lastFrame) / 1000, 0, 0.09) : 0;
       lastFrame = time;
+      if (descent) {
+        descent.elapsed += elapsed;
+        const progress = clamp(descent.elapsed / 0.42, 0, 1);
+        const remaining = (1 - progress) ** 2;
+        altitude = cameraHeight + 16 * remaining;
+        pitch = descent.pitch - 0.38 * remaining;
+        if (progress >= 1) descent = null;
+      }
       const forward = Number(keys.has("w") || keys.has("arrowup"))
         - Number(keys.has("s") || keys.has("arrowdown"));
       const sideways = Number(keys.has("d")) - Number(keys.has("a"));
@@ -564,12 +609,14 @@
       }
       draw();
       emit();
-      if (playing || keys.size) scheduleFrame();
+      if (playing || keys.size || descent) scheduleFrame();
       else lastFrame = 0;
     }
 
     function setRoute(points) {
       playing = false;
+      descent = null;
+      altitude = cameraHeight;
       route = [];
       for (const point of points || []) {
         if (!point || !Number.isFinite(point[0]) || !Number.isFinite(point[1])) continue;
@@ -593,6 +640,25 @@
       gl.bindBuffer(gl.ARRAY_BUFFER, routeBuffer);
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(routeVertices), gl.DYNAMIC_DRAW);
       followRoute();
+      draw();
+      emit();
+    }
+
+    function setPose(point, {yaw = 0, pitch: finalPitch = defaultPitch, descend: animateDescent = true} = {}) {
+      if (!point || !Number.isFinite(point[0]) || !Number.isFinite(point[1])) return;
+      playing = false;
+      following = false;
+      camera = point.slice(0, 2);
+      routeYaw = yaw;
+      yawOffset = 0;
+      const motion = animateDescent && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      descent = motion ? {pitch: finalPitch, elapsed: 0} : null;
+      altitude = motion ? cameraHeight + 16 : cameraHeight;
+      pitch = motion ? finalPitch - 0.38 : finalPitch;
+      if (motion) {
+        lastFrame = 0;
+        scheduleFrame();
+      }
       draw();
       emit();
     }
@@ -623,12 +689,19 @@
     }
 
     function look(deltaYaw, deltaPitch) {
+      if (descent) {
+        altitude = cameraHeight;
+        pitch = descent.pitch;
+        descent = null;
+      }
       yawOffset += deltaYaw;
       pitch = clamp(pitch + deltaPitch, -1.33, 1.22);
       draw();
     }
 
     function resetLook() {
+      descent = null;
+      altitude = cameraHeight;
       yawOffset = 0;
       pitch = defaultPitch;
       lens = 1;
@@ -699,12 +772,13 @@
       if (observer) observer.disconnect();
       else window.removeEventListener("resize", resize);
       gl.deleteBuffer(sceneBuffer);
+      gl.deleteBuffer(windowBuffer);
       gl.deleteBuffer(routeBuffer);
       gl.deleteProgram(program);
     }
 
     return {
-      available: true, setRoute, play, pause, seek, look, resetLook, resize, destroy,
+      available: true, setRoute, setPose, play, pause, seek, look, resetLook, resize, destroy,
       setSpeed: (metersPerSecond) => {
         if (Number.isFinite(metersPerSecond) && metersPerSecond > 0) speed = metersPerSecond;
       }

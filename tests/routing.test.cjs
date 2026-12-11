@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { compute, snap } = require("../dist/routing.js");
+const { compute, prepare, snap } = require("../dist/routing.js");
+const exactIds = new Set(["dijkstra", "astar", "bidirectional", "alt"]);
 
 function network(coordinates, edges) {
   return {
@@ -24,8 +25,13 @@ function close(actual, expected) {
 }
 
 function costs(run, expected) {
-  assert.deepEqual(run.results.map(result => result.id), ["dijkstra", "astar", "bidirectional"]);
-  for (const result of run.results) close(result.cost, expected);
+  assert.deepEqual(run.results.map(result => result.id), ["dijkstra", "astar", "bidirectional", "bfs", "dfs", "alt"]);
+  for (const result of run.results) {
+    assert.ok(Number.isFinite(result.elapsedMs) && result.elapsedMs >= 0);
+    assert.equal(result.hops, result.path.length ? result.path.length - 1 : Infinity);
+    if (exactIds.has(result.id) || !Number.isFinite(expected)) close(result.cost, expected);
+    else assert.ok(result.cost >= expected - 1e-8);
+  }
 }
 
 test("applies one-way permissions independently for walking, cycling and driving", () => {
@@ -107,10 +113,51 @@ test("chooses the shortest or fastest path for the selected objective", () => {
     assert.deepEqual(result.path, [0, 1]);
     close(result.seconds, 20 / .72);
   }
-  for (const result of fastest.results) {
+  for (const result of fastest.results.filter(route => exactIds.has(route.id))) {
     assert.deepEqual(result.path, [0, 2, 1]);
     close(result.distance, 30);
   }
+});
+
+test("BFS minimizes hops and DFS finds a feasible depth-first route without a weighted optimum claim", () => {
+  const data = network([[0, 0], [40, 0], [20, 10], [20, -10], [28, -10]], [
+    [0, 3, 20, 1, 0, "footway"],
+    [3, 4, 25, 1, 0, "footway"],
+    [4, 1, 15, 1, 0, "footway"],
+    [0, 1, 50, 1, 0, "footway"],
+    [0, 2, 10, 1, 0, "footway"],
+    [2, 1, 25, 1, 0, "footway"]
+  ]);
+  const run = query(data, 0, 1);
+  costs(run, 35);
+  const bfs = run.results.find(result => result.id === "bfs");
+  const dfs = run.results.find(result => result.id === "dfs");
+  assert.deepEqual([bfs.path, bfs.hops, bfs.cost], [[0, 1], 1, 50]);
+  assert.deepEqual([dfs.path, dfs.hops, dfs.cost], [[0, 3, 4, 1], 3, 60]);
+  isLegal(data, bfs, 1, 0, 1);
+  isLegal(data, dfs, 1, 0, 1);
+});
+
+test("caches ALT by input identity, travel mode and objective", () => {
+  const data = network([[0, 0], [10, 0], [20, 0]], [
+    [0, 1, 11, 3, 1, "steps"],
+    [1, 2, 11, 3, 3, "footway"]
+  ]);
+  const walkDistance = { mode: "walk", objective: "distance" };
+  assert.deepEqual(prepare(data, walkDistance), { landmarkCount: 3, cached: false });
+  assert.deepEqual(prepare(data, walkDistance), { landmarkCount: 3, cached: true });
+  assert.equal(prepare(data, { mode: "bike", objective: "distance" }).cached, false);
+  assert.equal(prepare(data, { mode: "walk", objective: "time" }).cached, false);
+  assert.equal(prepare({ ...data }, walkDistance).cached, false);
+  const start = { edge: 0, t: .25 };
+  const end = { edge: 1, t: .75 };
+  const split = query(data, start, end, "bike", "time");
+  costs(split, 8.25 / 1.1 + 8.25 / 2.7);
+  costs(query(data, end, start, "bike", "time"), Infinity);
+  costs(query(data, end, start, "walk", "time"), 8.25 / .72 + 8.25 / 1.36);
+  const onlyAlt = compute(data, { start, end, mode: "bike", algorithms: ["alt"] });
+  assert.deepEqual(onlyAlt.results.map(route => route.id), ["alt"]);
+  close(onlyAlt.results[0].cost, 16.5);
 });
 
 test("bidirectional search does not stop at its first available complete path", () => {

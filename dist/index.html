@@ -3,12 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f8f8f3">
-  <meta name="description" content="规划北京大学燕园校园路线，观察三种最短路径算法的搜索过程。">
+  <meta name="theme-color" content="#faf7f3">
+  <meta name="description" content="规划北京大学校园和周边路线，在二维、三维地图和六种图搜索算法之间切换。">
   <title>燕园寻路实验室</title>
   <link rel="stylesheet" href="style.css">
   <script defer src="data.js"></script>
   <script defer src="routing.js"></script>
+  <script defer src="atlas.js"></script>
   <script defer src="street.js"></script>
   <script defer src="app.js"></script>
 </head>
@@ -18,7 +19,7 @@
       <span class="brand-mark" aria-hidden="true"><i></i></span>
       <div>
         <h1>燕园寻路实验室</h1>
-        <p>北京大学燕园校区</p>
+        <p>北京大学 · 燕园与周边</p>
       </div>
     </div>
     <nav class="segmented view-switch" id="view-group" aria-label="工作区视图">
@@ -32,10 +33,20 @@
     <section id="map-panel" class="map-panel" aria-label="燕园校园地图">
       <canvas id="map" tabindex="0" aria-label="燕园交互地图，可在路线面板选择地图取点"></canvas>
       <p id="map-status" class="map-status" role="status"></p>
+      <div class="map-legend" aria-label="地图图例">
+        <span><i class="legend-route"></i>路线</span>
+        <span title="步行模式可在允许通行的小路上选点"><i class="legend-footpath"></i>步行小径</span>
+        <span><i class="legend-signal"></i>交通信号灯</span>
+      </div>
       <div class="map-tools" aria-label="地图缩放">
         <button type="button" id="zoom-in" aria-label="放大地图" title="放大地图">+</button>
         <button type="button" id="zoom-out" aria-label="缩小地图" title="缩小地图">−</button>
-        <button type="button" id="zoom-fit" aria-label="显示完整校园" title="显示完整校园"><span class="fit-mark" aria-hidden="true"></span></button>
+        <button type="button" id="zoom-fit" aria-label="显示完整地图" title="显示完整地图"><span class="fit-mark" aria-hidden="true"></span></button>
+      </div>
+      <div id="map-mode" class="segmented map-mode" role="group" aria-label="地图维度">
+        <button type="button" data-map-mode="2d" aria-label="二维地图" aria-pressed="true">2D</button>
+        <button type="button" data-map-mode="3d" aria-label="三维鸟瞰" aria-pressed="false">3D</button>
+        <button type="button" id="atlas-street" title="从当前区域进入街景" hidden>进入街景</button>
       </div>
       <p id="map-caption" class="map-caption">拖动平移 · 滚轮缩放</p>
     </section>
@@ -43,7 +54,10 @@
     <aside id="controls" class="route-card" aria-label="路线规划">
       <div class="card-heading">
         <h2>路线规划</h2>
-        <button type="button" class="icon-text" id="swap" title="交换起终点" aria-label="交换起终点"><span aria-hidden="true">⇅</span> 交换</button>
+        <div class="heading-actions">
+          <button type="button" class="icon-text" id="swap" title="交换起终点" aria-label="交换起终点"><span aria-hidden="true">⇅</span> 交换</button>
+          <button type="button" class="icon-text" id="clear-route" title="清空当前起终点" aria-label="清空起终点">清空</button>
+        </div>
       </div>
       <div class="endpoint-stack">
         <div class="endpoint endpoint-start">
@@ -98,12 +112,15 @@
         <p id="result-detail" class="result-detail"></p>
       </section>
 
-      <section class="algorithm-controls" aria-labelledby="algorithm-label">
-        <h3 id="algorithm-label">搜索过程</h3>
-        <div id="algorithm-group" class="segmented algorithm-group" aria-labelledby="algorithm-label" role="group">
-          <button type="button" data-algorithm="dijkstra" aria-pressed="true">Dijkstra</button>
-          <button type="button" data-algorithm="astar" aria-pressed="false">A*</button>
+      <details id="algorithm-details" class="route-disclosure algorithm-controls" hidden>
+        <summary>搜索设置</summary>
+        <div id="algorithm-group" class="segmented algorithm-group" aria-label="路线使用的算法" role="group">
+          <button type="button" data-algorithm="alt" aria-pressed="false">地标 A*</button>
+          <button type="button" data-algorithm="dijkstra" aria-pressed="false">Dijkstra</button>
+          <button type="button" data-algorithm="astar" aria-pressed="true" title="默认最短路算法">A*</button>
           <button type="button" data-algorithm="bidirectional" aria-pressed="false">双向 Dijkstra</button>
+          <button type="button" data-algorithm="bfs" aria-pressed="false" title="最少图边数">BFS</button>
+          <button type="button" data-algorithm="dfs" aria-pressed="false" title="首条可行路线">DFS</button>
         </div>
         <div class="playback-row">
           <button type="button" id="replay" class="primary-button">播放搜索</button>
@@ -111,34 +128,43 @@
           <input type="range" id="scrub" aria-label="搜索进度" min="0" max="0" value="0">
         </div>
         <p id="progress" class="progress"></p>
-      </section>
+      </details>
 
-      <section class="preset-section" aria-labelledby="preset-label">
-        <h3 id="preset-label">示例路线</h3>
+      <details class="route-disclosure preset-section">
+        <summary>示例路线</summary>
         <div id="presets" class="presets"></div>
-      </section>
+      </details>
       <p id="message" class="message" aria-live="polite" aria-atomic="true"></p>
     </aside>
 
     <section id="comparison" class="feature-area comparison" aria-labelledby="comparison-title" hidden>
       <div class="feature-heading">
-        <h2 id="comparison-title">算法对照</h2>
-        <p>在同一条查询上比较搜索范围和路线结果。</p>
+        <div><h2 id="comparison-title">算法对照</h2><p>同一起终点与出行方式，各算法完成时立即显示路线。</p></div>
+        <div class="comparison-actions">
+          <div id="comparison-filter" class="segmented" role="group" aria-label="选择对照算法组">
+            <button type="button" data-filter="all" aria-pressed="true">全部</button>
+            <button type="button" data-filter="weighted" aria-pressed="false">最短路</button>
+            <button type="button" data-filter="traversal" aria-pressed="false">遍历</button>
+          </div>
+          <button type="button" id="compare-play" class="primary-button">播放对照</button>
+        </div>
       </div>
-      <div class="comparison-grid">
-        <article class="comparison-card" aria-labelledby="dijkstra-title">
-          <div><h3 id="dijkstra-title">Dijkstra</h3><p data-stat="dijkstra"></p></div>
-          <canvas data-panel="dijkstra" aria-label="Dijkstra 的搜索地图"></canvas>
+      <div id="comparison-grid" class="comparison-grid"></div>
+      <template id="comparison-card-template">
+        <article class="comparison-card">
+          <div class="comparison-meta">
+            <div class="algorithm-title"><h3></h3><span data-state></span></div>
+            <p class="algorithm-summary"></p>
+            <dl class="algorithm-stats">
+              <div><dt>路线</dt><dd data-distance>—</dd></div>
+              <div><dt>展开</dt><dd data-expansions>—</dd></div>
+              <div><dt>预计用时</dt><dd data-time>—</dd></div>
+              <div data-compute-row title="包含本次搜索和路线重建，不含建图、地标预处理及动画" hidden><dt>搜索</dt><dd data-compute>—</dd></div>
+            </dl>
+          </div>
+          <canvas></canvas>
         </article>
-        <article class="comparison-card" aria-labelledby="astar-title">
-          <div><h3 id="astar-title">A*</h3><p data-stat="astar"></p></div>
-          <canvas data-panel="astar" aria-label="A 星算法的搜索地图"></canvas>
-        </article>
-        <article class="comparison-card" aria-labelledby="bidirectional-title">
-          <div><h3 id="bidirectional-title">双向 Dijkstra</h3><p data-stat="bidirectional"></p></div>
-          <canvas data-panel="bidirectional" aria-label="双向 Dijkstra 的搜索地图"></canvas>
-        </article>
-      </div>
+      </template>
     </section>
 
     <section id="street" class="feature-area street" aria-labelledby="street-title" hidden>

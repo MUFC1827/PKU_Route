@@ -3,36 +3,71 @@
 
   const data = window.YANYUAN;
   const router = window.YanyuanRouting;
+  const atlas = window.YanyuanAtlas;
   const $ = id => document.getElementById(id);
   const canvas = $("map");
   const modeNames = { walk: "步行", bike: "骑行", car: "驾驶" };
-  const algoNames = { dijkstra: "Dijkstra", astar: "A*", bidirectional: "双向 Dijkstra" };
+  const algorithms = {
+    dijkstra: { name: "Dijkstra", summary: "按累计代价扩展" },
+    astar: { name: "A*", summary: "直线距离启发式" },
+    bidirectional: { name: "双向 Dijkstra", summary: "从起点和终点双向扩展" },
+    bfs: { name: "BFS", summary: "最少图边数，不保证距离最短", traversal: true },
+    dfs: { name: "DFS", summary: "首条可行路线，不保证最优", traversal: true },
+    alt: { name: "地标 A*（ALT）", summary: "用地标距离缩小搜索范围" }
+  };
+  const smallPaths = new Set(["footway", "path", "steps", "pedestrian"]);
   const colors = {
     canvas: "#e6ece7", campus: "#eff2e6", boundary: "#a0ae99", grid: "#dce4dc",
     tree: "#dce9ce", water: "#a8d0dd", waterEdge: "#8bbcc8", building: "#c9d1c9",
     buildingLine: "#b9c5ba", road: "#fffef8", roadRim: "#cbd6c7", trail: "#99aa92",
-    forward: "#1e81b8", reverse: "#bd752b", route: "#187a5e", ink: "#203a36"
+    forward: "#387c9d", reverse: "#b07b46", route: "#943c4a", ink: "#344240"
   };
   const featured = ["dorm-35", "teaching-2", "library", "gate-west", "tower", "hall", "nongyuan", "gate-south"];
   const presets = [
     ["宿舍去上课", "dorm-35", "teaching-2"], ["西门去图书馆", "gate-west", "library"],
-    ["东门去博雅塔", "gate-east", "tower"], ["南北穿越燕园", "gate-south", "gate-east-small"],
-    ["新太阳到理教", "newsun", "science"], ["从农园去百讲", "nongyuan", "hall"],
-    ["光华二号楼到家园", "guanghua-2", "jiayuan"], ["32 楼去图书馆", "dorm-32", "library"]
+    ["中关新园到二教", "global-village", "teaching-2"], ["承泽园到西门", "chengze", "gate-west"],
+    ["畅春园到图书馆", "changchun", "library"], ["东门去博雅塔", "gate-east", "tower"]
   ];
   const placeById = new Map(data.places.map(place => [place.id, place]));
   const byRole = { start: null, end: null };
   const between = (value, lo, hi) => Math.max(lo, Math.min(hi, value));
   const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   const fmt = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 0 });
+  const subsecond = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 1 });
   const homeKey = "yanyuan-route-lab.home.v1";
-  const bounds = data.boundary.reduce(([w, s, e, n], [x, y]) => [Math.min(w, x), Math.min(s, y), Math.max(e, x), Math.max(n, y)], [Infinity, Infinity, -Infinity, -Infinity]);
+  const footprint = Array.isArray(data.coverage?.[0]) ? data.coverage : data.boundary;
+  const bounds = data.coverage?.length === 4 && data.coverage.every(Number.isFinite) ? data.coverage
+    : footprint.reduce(([w, s, e, n], [x, y]) => [Math.min(w, x), Math.min(s, y), Math.max(e, x), Math.max(n, y)], [Infinity, Infinity, -Infinity, -Infinity]);
   const center = [(bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2];
-  const camera = { x: center[0], y: center[1], zoom: 1 };
-  const previewCanvases = Array.from(document.querySelectorAll("canvas[data-panel]"));
+  const camera = { x: center[0], y: center[1], zoom: 1, tilt: 0 };
+  const panels = new Map();
+  const fragment = document.createDocumentFragment();
+  for (const [id, spec] of Object.entries(algorithms)) {
+    const card = $("comparison-card-template").content.firstElementChild.cloneNode(true);
+    const heading = card.querySelector("h3");
+    const surface = card.querySelector("canvas");
+    heading.id = `heading-${id}`;
+    heading.textContent = spec.name;
+    card.setAttribute("aria-labelledby", heading.id);
+    card.querySelector(".algorithm-summary").textContent = spec.summary;
+    card.querySelector(".algorithm-stats").dataset.stat = id;
+    surface.dataset.panel = id;
+    surface.setAttribute("aria-label", `${spec.name} 的搜索地图`);
+    const fields = {};
+    for (const field of ["state", "distance", "expansions", "time", "compute", "compute-row"]) {
+      fields[field] = card.querySelector(`[data-${field}]`);
+    }
+    panels.set(id, { card, surface, fields });
+    fragment.append(card);
+  }
+  $("comparison-grid").append(fragment);
   const baseLayers = new WeakMap();
-  const state = { mode: "walk", objective: "distance", algorithm: "dijkstra", picking: "start", view: "map", computed: null, frame: 0, animation: 0, home: null, street: null };
-  let gesture = null;
+  const state = {
+    mode: "walk", objective: "distance", algorithm: "astar", picking: "start", view: "map", filter: "all",
+    computed: null, frame: 0, animation: 0, home: null, street: null, mapMode: null
+  };
+  let tiltAnimation = 0;
+  let stopFlight = null;
   let resizeTimer = 0;
 
   function getHome() {
@@ -65,7 +100,7 @@
 
   function buttonGroup(id, field, value) {
     $(id).querySelectorAll(`button[data-${field}]`).forEach(button => {
-      const active = button.dataset[field] === value;
+      const active = button.getAttribute(`data-${field}`) === value;
       button.classList.toggle("is-active", active);
       button.setAttribute("aria-pressed", String(active));
     });
@@ -164,11 +199,12 @@
   }
 
   function selectedResult() {
-    return state.computed?.results.find(item => item.id === state.algorithm);
+    return state.computed?.results.find(item => item.id === state.algorithm) ?? state.computed?.results[0];
   }
 
   function longest() {
-    return Math.max(0, ...(state.computed?.results ?? []).map(item => item.trace.length));
+    if (state.view !== "compare") return selectedResult()?.trace.length ?? 0;
+    return Math.max(0, ...(state.computed?.results ?? []).filter(item => !panels.get(item.id)?.card.hidden).map(item => item.trace.length));
   }
 
   function resetResult() {
@@ -176,6 +212,7 @@
     state.computed = null;
     state.frame = 0;
     $("result").hidden = true;
+    $("algorithm-details").hidden = true;
     for (const id of ["replay", "step", "scrub"]) $(id).disabled = true;
     $("progress").textContent = "";
     if (state.view === "street") updateStreet();
@@ -209,73 +246,82 @@
     const result = selectedResult();
     const success = Number.isFinite(result.cost);
     $("result").hidden = false;
+    $("algorithm-details").hidden = false;
     for (const id of ["replay", "step", "scrub"]) $(id).disabled = false;
     $("view-group").querySelector('[data-view="compare"]').disabled = false;
     say(success ? "" : `当前${modeNames[state.mode]}路网中，两点之间没有连通路线。`, !success);
     const notes = [];
     if (Math.max(start.distance, end.distance) >= 8) notes.push("楼宇终点接到附近可用道路");
     if (state.mode === "car") notes.push("校内驾驶需要遵守车证和现场通行规则");
-    $("result-detail").textContent = notes.join(" · ");
+    $("result-detail").dataset.notes = notes.join(" · ");
     updateStreet();
-    if (state.view === "street" || matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      state.frame = longest();
-      draw();
-    } else {
-      playSearch(true);
-    }
+    state.frame = longest();
+    draw();
   }
 
   function playSearch(restart = false) {
     if (!state.computed) return;
     cancelAnimation();
     const total = longest();
+    if (!total) return;
     if (restart || state.frame >= total) state.frame = 0;
     const beginFrame = state.frame;
-    const duration = Math.min(6200, Math.max(1500, total * 22)) * Math.max(.08, (total - beginFrame) / (total || 1));
     const begin = performance.now();
     function tick(now) {
-      const fraction = between((now - begin) / duration, 0, 1);
-      state.frame = Math.round(beginFrame + (total - beginFrame) * fraction);
-      state.animation = fraction < 1 ? requestAnimationFrame(tick) : 0;
+      state.frame = Math.min(total, beginFrame + Math.floor((now - begin) * .56));
+      state.animation = state.frame < total ? requestAnimationFrame(tick) : 0;
       draw();
     }
     state.animation = requestAnimationFrame(tick);
     draw();
   }
 
+  function travelTime(seconds) {
+    if (!Number.isFinite(seconds)) return "—";
+    return seconds < 60 ? `约 ${fmt.format(seconds)} 秒` : `约 ${(seconds / 60).toFixed(1)} 分钟`;
+  }
+
+  function shownFrame(result) {
+    return state.view === "map" && !$("algorithm-details").open
+      ? result.trace.length : Math.min(result.trace.length, state.frame);
+  }
+
   function report() {
     const result = selectedResult();
     if (!result) return;
     $("distance").textContent = Number.isFinite(result.distance) ? `${fmt.format(result.distance)} 米` : "无可达路线";
-    $("travel-time").textContent = Number.isFinite(result.seconds)
-      ? (result.seconds < 60 ? `约 ${fmt.format(result.seconds)} 秒` : `约 ${(result.seconds / 60).toFixed(1)} 分钟`) : "";
+    $("travel-time").textContent = travelTime(result.seconds);
+    const modeNote = result.id === "bfs" ? `BFS · ${Number.isFinite(result.hops) ? `${fmt.format(result.hops)} 条图边` : "不可达"}`
+      : result.id === "dfs" ? "DFS · 首条可行路线" : `${algorithms[result.id].name} · ${state.objective === "time" ? "用时最少" : "距离最短"}`;
+    const detail = $("result-detail");
+    detail.textContent = [modeNote, detail.dataset.notes].filter(Boolean).join(" · ");
     const total = longest();
     $("scrub").max = total;
     $("scrub").value = state.frame;
     $("progress").textContent = `${fmt.format(state.frame)} / ${fmt.format(total)} 步`;
     $("replay").textContent = state.animation ? "暂停" : state.frame > 0 && state.frame < total ? "继续回放" : "播放搜索";
+    $("compare-play").textContent = state.animation ? "暂停" : state.frame > 0 && state.frame < total ? "继续对照" : "播放对照";
     for (const item of state.computed.results) {
-      const stat = document.querySelector(`[data-stat="${item.id}"]`);
-      if (stat) stat.textContent = `${Number.isFinite(item.distance) ? `${fmt.format(item.distance)} 米` : "不可达"} · 展开 ${fmt.format(Math.min(item.trace.length, state.frame))} 次`;
+      const panel = panels.get(item.id);
+      if (!panel) continue;
+      const { fields } = panel;
+      const frame = shownFrame(item);
+      const complete = frame >= item.trace.length;
+      const reachable = Number.isFinite(item.distance);
+      fields.state.dataset.complete = String(complete);
+      fields.state.textContent = complete ? reachable ? "完成" : "不可达" : "搜索中";
+      fields.distance.textContent = complete && reachable ? `${fmt.format(item.distance)} m` : "—";
+      if (complete && reachable && item.id === "bfs") fields.distance.textContent += ` · ${fmt.format(item.hops)} 边`;
+      fields.expansions.textContent = fmt.format(frame);
+      fields.time.textContent = complete ? travelTime(item.seconds) : "—";
+      const timed = Number.isFinite(item.elapsedMs);
+      fields["compute-row"].hidden = !timed;
+      fields.compute.textContent = complete && timed ? `${item.elapsedMs < .1 ? "<0.1" : subsecond.format(item.elapsedMs)} ms` : "—";
     }
   }
 
   function projection(surface, fit = false) {
-    const width = surface.clientWidth;
-    const height = surface.clientHeight;
-    const leftInset = !fit && width > 770 ? Math.min(365, width * .37) : 0;
-    const padding = fit ? 18 : 36;
-    const drawable = Math.max(120, width - leftInset - 2 * padding);
-    const scale = Math.min(drawable / (bounds[2] - bounds[0]), Math.max(120, height - 2 * padding) / (bounds[3] - bounds[1])) * (fit ? 1 : camera.zoom);
-    const ox = leftInset + (width - leftInset) / 2;
-    const oy = height / 2;
-    const x0 = fit ? center[0] : camera.x;
-    const y0 = fit ? center[1] : camera.y;
-    return {
-      width, height, scale,
-      pixel: ([x, y]) => [ox + (x - x0) * scale, oy - (y - y0) * scale],
-      world: ([x, y]) => [x0 + (x - ox) / scale, y0 - (y - oy) / scale]
-    };
+    return atlas.projection(surface, { bounds, center, camera, fit });
   }
 
   function newPath(ctx, coords, project, close = false) {
@@ -289,7 +335,7 @@
   }
 
   function staticLayer(surface, p, fit, ratio) {
-    const key = `${p.width}:${p.height}:${ratio}:${fit ? "fit" : [camera.x, camera.y, camera.zoom].join(":")}:${state.mode}`;
+    const key = `${p.width}:${p.height}:${ratio}:${fit ? "fit" : [camera.x, camera.y, camera.zoom, p.tilt].join(":")}:${state.mode}`;
     const cached = baseLayers.get(surface);
     if (cached?.key === key) return cached.canvas;
     const background = cached?.canvas ?? document.createElement("canvas");
@@ -305,12 +351,16 @@
     for (let x = 0; x < p.width; x += 32) { ctx.moveTo(x, 0); ctx.lineTo(x, p.height); }
     for (let y = 0; y < p.height; y += 32) { ctx.moveTo(0, y); ctx.lineTo(p.width, y); }
     ctx.stroke();
-    newPath(ctx, data.boundary, p.pixel, true);
-    ctx.fillStyle = colors.campus;
-    ctx.fill();
-    ctx.strokeStyle = colors.boundary;
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
+    const areas = data.areas?.length ? data.areas : [{ id: "main-campus", ring: data.boundary }];
+    for (const area of areas) {
+      if (!area.ring?.length) continue;
+      newPath(ctx, area.ring, p.pixel, true);
+      ctx.fillStyle = area.id === "main-campus" ? colors.campus : "#eee9da";
+      ctx.fill();
+      ctx.strokeStyle = area.id === "main-campus" ? colors.boundary : "#aeaa94";
+      ctx.lineWidth = area.id === "main-campus" ? 1.2 : .8;
+      ctx.stroke();
+    }
     for (const ring of data.parks ?? []) {
       newPath(ctx, ring, p.pixel, true);
       ctx.fillStyle = colors.tree;
@@ -324,20 +374,13 @@
       ctx.lineWidth = 1.1;
       ctx.stroke();
     }
-    for (const building of data.buildings) {
-      newPath(ctx, building.ring, p.pixel, true);
-      ctx.fillStyle = colors.building;
-      ctx.fill();
-      ctx.strokeStyle = colors.buildingLine;
-      ctx.lineWidth = .55;
-      ctx.stroke();
-    }
     const bit = { walk: 1, bike: 2, car: 4 }[state.mode];
     ctx.lineJoin = "round";
     ctx.lineCap = "round";
     for (const group of [false, true]) {
       ctx.beginPath();
-      for (const [a, b, , forward, backward] of data.edges) {
+      for (const [a, b, , forward, backward, kind] of data.edges) {
+        if (smallPaths.has(kind)) continue;
         if (Boolean((forward | backward) & bit) !== group) continue;
         ctx.moveTo(...p.pixel(data.nodes[a].slice(1)));
         ctx.lineTo(...p.pixel(data.nodes[b].slice(1)));
@@ -352,12 +395,29 @@
         ctx.stroke();
       }
     }
+    for (const available of [false, true]) {
+      ctx.beginPath();
+      for (const [a, b, , forward, backward, kind] of data.edges) {
+        if (!smallPaths.has(kind) || Boolean((forward | backward) & bit) !== available) continue;
+        ctx.moveTo(...p.pixel(data.nodes[a].slice(1)));
+        ctx.lineTo(...p.pixel(data.nodes[b].slice(1)));
+      }
+      ctx.strokeStyle = available ? "#927c65" : "#9ba399";
+      ctx.lineWidth = available ? between(p.scale * 1.1, .8, 2) : .75;
+      ctx.globalAlpha = available ? .78 : .38;
+      ctx.setLineDash(p.scale >= .4 ? [3, 3] : [2, 2]);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
     ctx.globalAlpha = 1;
-    ctx.font = fit ? "11px system-ui, sans-serif" : "500 12px system-ui, sans-serif";
+    atlas.drawBuildings(ctx, data.buildings, p, colors);
+    if (!fit) drawSignals(ctx, p);
+    ctx.font = fit ? "9px system-ui, sans-serif" : "500 12px system-ui, sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    const names = fit ? ["tower", "library", "gate-south", "gate-west", "gate-east-small"]
-      : ["tower", "gate-west", "gate-east", "gate-south", "gate-east-small", "jingyuan", "science", "library", "teaching-2", "hall", "gym", "jiayuan", "dorm-35", "newsun"];
+    const names = fit ? ["tower", "library", "gate-west", "global-village", "changchun"]
+      : ["tower", "gate-west", "gate-east", "gate-south", "gate-east-small", "jingyuan", "science", "library", "teaching-2", "hall", "gym", "jiayuan", "dorm-35", "newsun",
+        "global-village", "wict", "chengze", "changchun", "weixiu", "yandong", "changchun-new", "zhongguanyuan-north", "zhongguanyuan-south", "nsd"];
     const occupants = [];
     for (const place of data.places) {
       if (!names.includes(place.id) && !(p.scale > .9 && !fit)) continue;
@@ -384,12 +444,32 @@
     return background;
   }
 
+  function drawSignals(ctx, p) {
+    for (const signal of data.signals ?? []) {
+      const [x, y] = p.pixel([signal.x, signal.y]);
+      if (x < 0 || x > p.width || y < 0 || y > p.height) continue;
+      ctx.beginPath();
+      ctx.roundRect(x - 2.6, y - 4.3, 5.2, 8.6, 1.45);
+      ctx.strokeStyle = "#fffdf7";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.fillStyle = "#4c4148";
+      ctx.fill();
+      for (const [index, color] of ["#ed8078", "#f2c38b", "#aad3b7"].entries()) {
+        ctx.beginPath();
+        ctx.arc(x, y - 2.25 + index * 2.25, .75, 0, Math.PI * 2);
+        ctx.fillStyle = color;
+        ctx.fill();
+      }
+    }
+  }
+
   function drawMarker(ctx, point, label) {
     const [x, y] = point;
     ctx.beginPath();
     if (label === "起") ctx.arc(x, y, 10, 0, Math.PI * 2);
     else ctx.roundRect(x - 10, y - 10, 20, 20, 4);
-    ctx.fillStyle = colors.ink;
+    ctx.fillStyle = label === "起" ? colors.ink : colors.route;
     ctx.fill();
     ctx.lineWidth = 2;
     ctx.strokeStyle = "#ffffff";
@@ -415,13 +495,14 @@
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.drawImage(staticLayer(surface, p, fit, ratio), 0, 0, p.width, p.height);
     const computed = state.computed;
-    const result = computed?.results.find(item => item.id === algorithmId);
+    const result = computed?.results.find(item => item.id === algorithmId) ?? (!fit && selectedResult());
     const px = (node) => p.pixel(computed.nodes[node].slice(1));
     if (result) {
-      const count = Math.min(state.frame, result.trace.length);
+      const count = shownFrame(result);
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
-      for (const side of [0, 1]) {
+      const showTrace = fit || $("algorithm-details").open;
+      for (const side of showTrace ? [0, 1] : []) {
         ctx.beginPath();
         for (let i = 0; i < count; i += 1) {
           const [node, parent, branch] = result.trace[i];
@@ -437,7 +518,7 @@
         ctx.setLineDash([]);
       }
       ctx.globalAlpha = 1;
-      if (count > 0 && count < result.trace.length) {
+      if (showTrace && count > 0 && count < result.trace.length) {
         const [node] = result.trace[count - 1];
         ctx.beginPath();
         ctx.arc(...px(node), fit ? 3.1 : 4.5, 0, Math.PI * 2);
@@ -460,7 +541,9 @@
 
   function draw() {
     if (state.view === "map") renderMap(canvas, state.algorithm);
-    if (state.view === "compare") previewCanvases.forEach(surface => renderMap(surface, surface.dataset.panel, true));
+    if (state.view === "compare") {
+      for (const [id, { card, surface }] of panels) if (!card.hidden) renderMap(surface, id, true);
+    }
     report();
   }
 
@@ -486,14 +569,14 @@
   }
 
   function setView(view) {
+    cancelAnimation();
     state.view = view;
     buttonGroup("view-group", "view", view);
     $("map-panel").hidden = view !== "map";
     $("comparison").hidden = view !== "compare";
     $("street").hidden = view !== "street";
+    state.frame = longest();
     if (view === "street") {
-      cancelAnimation();
-      state.frame = longest();
       if (!state.street) state.street = window.YanyuanStreet.create($("street-canvas"), data, syncStreet);
       if (!state.street.available) {
         say("这个浏览器当前无法启用 WebGL，请切换到地图或算法对照观看路线。", true);
@@ -514,34 +597,88 @@
   }
 
   function updateZoom(multiplier, point) {
+    cancelFlight();
     const initial = projection(canvas);
     const zoom = between(camera.zoom * multiplier, .65, 12);
     if (zoom === camera.zoom) return;
     const worldBefore = point ? initial.world(point) : null;
     camera.zoom = zoom;
+    if (!state.mapMode) camera.tilt = atlas.tiltForZoom(zoom);
     if (worldBefore) {
       const worldAfter = projection(canvas).world(point);
       camera.x += worldBefore[0] - worldAfter[0];
       camera.y += worldBefore[1] - worldAfter[1];
     }
+    reflectMapMode();
+    draw();
+  }
+
+  function cancelFlight() {
+    if (!stopFlight) return;
+    stopFlight();
+    stopFlight = null;
+  }
+
+  function reflectMapMode() {
+    const mode = camera.tilt >= .20 ? "3d" : "2d";
+    buttonGroup("map-mode", "map-mode", mode);
+    $("atlas-street").hidden = mode !== "3d";
+    $("map-caption").textContent = state.mode === "car" ? "机动车通行以现场管理为准"
+      : mode === "3d" ? "拖动浏览 · 查看楼体" : "拖动平移 · 滚轮缩放";
+  }
+
+  function setMapMode(mode) {
+    cancelFlight();
+    if (tiltAnimation) cancelAnimationFrame(tiltAnimation);
+    state.mapMode = mode;
+    const from = camera.tilt;
+    const to = mode === "3d" ? 1 : 0;
+    const start = performance.now();
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    function tilt(now) {
+      const amount = reduced ? 1 : between((now - start) / 280, 0, 1);
+      const eased = amount * amount * (3 - 2 * amount);
+      camera.tilt = from + (to - from) * eased;
+      reflectMapMode();
+      draw();
+      tiltAnimation = amount < 1 ? requestAnimationFrame(tilt) : 0;
+    }
+    tiltAnimation = requestAnimationFrame(tilt);
+  }
+
+  function panMap(from, to) {
+    cancelFlight();
+    const p = projection(canvas);
+    const [x, y] = p.world(from);
+    const [nextX, nextY] = p.world(to);
+    if (![x, y, nextX, nextY].every(Number.isFinite)) return;
+    camera.x += x - nextX;
+    camera.y += y - nextY;
     draw();
   }
 
   function mapPick(pixel) {
     const p = projection(canvas);
     const point = p.world(pixel);
+    if (!point.every(Number.isFinite)) return;
+    const snapped = router.snap(data, ...point, state.mode);
+    const snapGap = snapped ? distance(p.pixel([snapped.x, snapped.y]), pixel) : Infinity;
     const nearest = data.places.map(place => ({ place, gap: distance(pixel, p.pixel(place.position)) }))
       .sort((a, b) => a.gap - b.gap)[0];
-    if (nearest?.gap < 13) {
+    if (nearest?.gap < 13 && (nearest.gap < 6 || snapGap > 5)) {
       choosePlace(state.picking, nearest.place);
       return;
     }
-    const snapped = router.snap(data, ...point, state.mode);
-    if (!snapped || snapped.distance > Math.min(48, 27 / p.scale)) {
-      say("这个位置离可用道路较远。可以放大地图，点选一条道路附近。", true);
+    if (!snapped || snapped.distance > 48 || snapGap > 27) {
+      const foot = state.mode !== "walk" && router.snap(data, ...point, "walk");
+      const onFootpath = foot && foot.distance < 8 && smallPaths.has(data.edges[foot.edge][5]);
+      say(onFootpath ? "这是一段步行小径。可切换步行，或在附近选择可通行道路。"
+        : "这个位置离可用道路较远。可以放大地图，点选一条道路附近。", true);
       return;
     }
-    select(state.picking, { point: [snapped.x, snapped.y], label: data.edges[snapped.edge][6] || "地图选点" });
+    const [, , , , , kind, name] = data.edges[snapped.edge];
+    const label = name || (smallPaths.has(kind) ? "步行小径选点" : "地图选点");
+    select(state.picking, { point: [snapped.x, snapped.y], label });
   }
 
   for (const role of ["start", "end"]) {
@@ -573,7 +710,7 @@
     $(role + "-list").addEventListener("keydown", event => {
       if (!["ArrowDown", "ArrowUp", "Escape"].includes(event.key)) return;
       event.preventDefault();
-      if (event.key === "Escape") { closeSearch(role); input.focus(); return; }
+      if (event.key === "Escape") { input.focus(); closeSearch(role); return; }
       const buttons = Array.from($(role + "-list").querySelectorAll("button"));
       const index = buttons.indexOf(document.activeElement);
       buttons[between(index + (event.key === "ArrowDown" ? 1 : -1), 0, buttons.length - 1)]?.focus();
@@ -590,6 +727,21 @@
     const { start, end } = byRole;
     select("start", end, { compute: false, save: false });
     select("end", start, { save: false });
+  });
+  $("clear-route").addEventListener("click", () => {
+    cancelFlight();
+    for (const role of ["start", "end"]) {
+      byRole[role] = null;
+      $(role + "-input").value = "";
+      closeSearch(role);
+    }
+    $("algorithm-details").open = false;
+    if (state.view !== "map") setView("map");
+    state.street?.setRoute([]);
+    resetResult();
+    setPick("start");
+    renderHome();
+    say("");
   });
   $("home-star").addEventListener("click", () => {
     if (state.home) choosePlace("start", state.home, { save: false });
@@ -616,7 +768,7 @@
     if (!modeNames[value] || value === state.mode) return;
     state.mode = value;
     buttonGroup("mode-group", "mode", value);
-    $("map-caption").textContent = value === "car" ? "机动车通行以校方现场管理为准" : "在地图上拖动浏览，滚轮可缩放";
+    reflectMapMode();
     recalculate();
   });
   $("objective-group").addEventListener("click", event => {
@@ -628,8 +780,10 @@
   });
   $("algorithm-group").addEventListener("click", event => {
     const value = event.target.closest("[data-algorithm]")?.dataset.algorithm;
-    if (!algoNames[value] || value === state.algorithm) return;
+    if (!algorithms[value] || value === state.algorithm || !state.computed?.results.some(item => item.id === value)) return;
+    cancelAnimation();
     state.algorithm = value;
+    state.frame = longest();
     buttonGroup("algorithm-group", "algorithm", value);
     updateStreet();
     draw();
@@ -637,9 +791,29 @@
   $("view-group").addEventListener("click", event => {
     const value = event.target.closest("[data-view]")?.dataset.view;
     if (!["map", "compare", "street"].includes(value) || value === state.view) return;
+    cancelFlight();
     setView(value);
   });
-  $("replay").addEventListener("click", () => { if (state.animation) { cancelAnimation(); draw(); } else playSearch(); });
+  $("comparison-filter").addEventListener("click", event => {
+    const filter = event.target.closest("[data-filter]")?.dataset.filter;
+    if (!filter || filter === state.filter) return;
+    cancelAnimation();
+    state.filter = filter;
+    $("comparison-grid").dataset.filter = filter;
+    buttonGroup("comparison-filter", "filter", filter);
+    for (const [id, { card }] of panels) {
+      card.hidden = filter !== "all" && (filter === "traversal") !== Boolean(algorithms[id].traversal);
+    }
+    state.frame = longest();
+    requestAnimationFrame(draw);
+  });
+  function toggleReplay() {
+    if (state.animation) { cancelAnimation(); draw(); }
+    else playSearch();
+  }
+  $("replay").addEventListener("click", toggleReplay);
+  $("compare-play").addEventListener("click", toggleReplay);
+  $("algorithm-details").addEventListener("toggle", draw);
   $("step").addEventListener("click", () => { cancelAnimation(); state.frame = state.frame >= longest() ? 1 : state.frame + 1; draw(); });
   $("scrub").addEventListener("input", event => { cancelAnimation(); state.frame = Number(event.target.value); draw(); });
   $("street-play").addEventListener("click", event => {
@@ -650,29 +824,42 @@
   $("street-seek").addEventListener("input", event => state.street?.seek(Number(event.target.value) / 1000));
   $("zoom-in").addEventListener("click", () => updateZoom(1.32));
   $("zoom-out").addEventListener("click", () => updateZoom(1 / 1.32));
-  $("zoom-fit").addEventListener("click", () => { camera.x = center[0]; camera.y = center[1]; camera.zoom = 1; draw(); });
-  canvas.addEventListener("wheel", event => { event.preventDefault(); updateZoom(Math.exp(-event.deltaY * .0015), pointFromEvent(event)); }, { passive: false });
-  canvas.addEventListener("pointerdown", event => {
-    if (event.button !== 0) return;
-    gesture = { id: event.pointerId, from: pointFromEvent(event), x: camera.x, y: camera.y, moved: false };
-    canvas.setPointerCapture(event.pointerId);
-  });
-  canvas.addEventListener("pointermove", event => {
-    if (gesture?.id !== event.pointerId) return;
-    const point = pointFromEvent(event);
-    if (!gesture.moved && distance(point, gesture.from) < 4) return;
-    gesture.moved = true;
-    const { scale } = projection(canvas);
-    camera.x = gesture.x - (point[0] - gesture.from[0]) / scale;
-    camera.y = gesture.y + (point[1] - gesture.from[1]) / scale;
+  $("zoom-fit").addEventListener("click", () => {
+    cancelFlight();
+    if (tiltAnimation) cancelAnimationFrame(tiltAnimation);
+    tiltAnimation = 0;
+    state.mapMode = null;
+    Object.assign(camera, { x: center[0], y: center[1], zoom: 1, tilt: 0 });
+    reflectMapMode();
     draw();
   });
-  canvas.addEventListener("pointerup", event => {
-    if (gesture?.id !== event.pointerId) return;
-    if (!gesture.moved) mapPick(pointFromEvent(event));
-    gesture = null;
+  $("map-mode").addEventListener("click", event => {
+    const mode = event.target.closest("[data-map-mode]")?.dataset.mapMode;
+    if (mode) setMapMode(mode);
   });
-  canvas.addEventListener("pointercancel", () => { gesture = null; });
+  $("atlas-street").addEventListener("click", () => {
+    cancelFlight();
+    if (tiltAnimation) cancelAnimationFrame(tiltAnimation);
+    tiltAnimation = 0;
+    const before = { ...camera };
+    stopFlight = atlas.fly(camera, {
+      point: [camera.x, camera.y], onFrame: draw,
+      onDone(point) {
+        stopFlight = null;
+        Object.assign(camera, before);
+        setView("street");
+        if (state.view === "street") state.street.setPose(point);
+      }
+    });
+  });
+  atlas.attach(canvas, { pan: panMap, zoom: updateZoom, tap: mapPick });
+  canvas.addEventListener("pointermove", event => {
+    if (event.pointerType !== "mouse" || event.buttons) return;
+    const point = pointFromEvent(event);
+    const p = projection(canvas);
+    const signal = (data.signals ?? []).find(item => distance(p.pixel([item.x, item.y]), point) < 6);
+    canvas.title = signal ? `${signal.name ? `${signal.name} · ` : ""}交通信号灯` : "";
+  });
   canvas.addEventListener("keydown", event => {
     const directions = { ArrowUp: [0,1], ArrowDown: [0,-1], ArrowLeft: [-1,0], ArrowRight: [1,0] };
     if (directions[event.key]) {

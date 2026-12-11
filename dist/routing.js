@@ -7,6 +7,9 @@
     bike: { default: 4.1, cycleway: 5, living_street: 3.3, path: 2.8, footway: 2.7, steps: 1.1 },
     car: { default: 5.56, service: 3.7, living_street: 3.3, tertiary: 6.9, secondary: 8.3, primary: 8.3 }
   };
+  const ALGORITHMS = ["dijkstra", "astar", "bidirectional", "bfs", "dfs", "alt"];
+  const CACHE = new WeakMap();
+  const now = root.performance ? () => root.performance.now() : () => Date.now();
 
   function modeBit(mode) {
     if (!Object.hasOwn(MODE_BITS, mode)) throw new RangeError("Unknown travel mode: " + mode);
@@ -44,10 +47,54 @@
     return best;
   }
 
-  function buildGraph(data, start, end, mode, objective) {
+  function makeArc(from, to, meters, seconds, edge, objective) {
+    return { from, to, meters, seconds, edge, cost: objective === "time" ? seconds : meters };
+  }
+
+  function baseGraph(data, mode, objective) {
     const bit = modeBit(mode);
+    if (objective !== "distance" && objective !== "time") throw new RangeError("Unknown objective: " + objective);
+    if (!CACHE.has(data)) CACHE.set(data, new Map());
+    const cache = CACHE.get(data);
+    const key = mode + "/" + objective;
+    if (cache.has(key)) return cache.get(key);
+
+    const forward = data.nodes.map(() => []);
+    const reverse = data.nodes.map(() => []);
+    let heuristicScale = Infinity;
+    const weights = data.edges.map(([a, b, meters, maskAB, maskBA, highway], edge) => {
+      if (!((maskAB | maskBA) & bit)) return undefined;
+      if (!Number.isFinite(meters) || meters < 0) throw new RangeError("Invalid nonnegative edge length");
+      const seconds = meters / speed(mode, highway);
+      const cost = objective === "time" ? seconds : meters;
+      const [, ax, ay] = data.nodes[a];
+      const [, bx, by] = data.nodes[b];
+      const chord = Math.hypot(bx - ax, by - ay);
+      if (chord > 0) heuristicScale = Math.min(heuristicScale, cost / chord);
+      if (maskAB & bit) {
+        const arc = makeArc(a, b, meters, seconds, edge, objective);
+        forward[a].push(arc);
+        reverse[b].push(arc);
+      }
+      if (maskBA & bit) {
+        const arc = makeArc(b, a, meters, seconds, edge, objective);
+        forward[b].push(arc);
+        reverse[a].push(arc);
+      }
+      return { meters, seconds, cost, ab: Boolean(maskAB & bit), ba: Boolean(maskBA & bit) };
+    });
+    // The minimum cost-to-chord ratio is a valid geometric lower bound,
+    // including when the input weights are rounded or differ from geometry.
+    const lowerBound = Number.isFinite(heuristicScale) ? heuristicScale * (1 - 1e-12) : 0;
+    const base = { forward, reverse, weights, lowerBound, landmarks: null };
+    cache.set(key, base);
+    return base;
+  }
+
+  function buildGraph(data, start, end, base, objective) {
     const nodes = data.nodes.slice();
     const splits = new Map();
+    const virtual = new Map();
 
     function resolve(endpoint) {
       if (endpoint && Object.hasOwn(endpoint, "node")) {
@@ -72,53 +119,55 @@
       const node = nodes.length;
       nodes.push([-(node + 1), ax + t * (bx - ax), ay + t * (by - ay)]);
       list.push({ t, node });
+      virtual.set(node, { edge, t });
       return node;
     }
 
     const startNode = resolve(start);
     const endNode = resolve(end);
-    const forward = nodes.map(() => []);
-    const reverse = nodes.map(() => []);
-    let heuristicScale = Infinity;
-
-    function addArc(from, to, meters, seconds, edge) {
-      const arc = { from, to, meters, seconds, edge, cost: objective === "time" ? seconds : meters };
-      forward[from].push(arc);
-      reverse[to].push(arc);
+    const forward = splits.size ? base.forward.slice() : base.forward;
+    const reverse = splits.size ? base.reverse.slice() : base.reverse;
+    for (let index = data.nodes.length; index < nodes.length; index += 1) {
+      forward.push([]);
+      reverse.push([]);
     }
 
-    data.edges.forEach(([a, b, meters, maskAB, maskBA, highway], edge) => {
-      if (!((maskAB | maskBA) & bit)) return;
-      if (!Number.isFinite(meters) || meters < 0) throw new RangeError("Invalid nonnegative edge length");
-      const seconds = meters / speed(mode, highway);
-      const [, ax, ay] = nodes[a];
-      const [, bx, by] = nodes[b];
-      const chord = Math.hypot(bx - ax, by - ay);
-      if (chord > 0) {
-        const cost = objective === "time" ? seconds : meters;
-        heuristicScale = Math.min(heuristicScale, cost / chord);
+    // Preserve the cached adjacency. Copy only the lists touching split edges.
+    for (const [edge, points] of splits) {
+      const weights = base.weights[edge];
+      if (!weights) continue;
+      const [a, b] = data.edges[edge];
+      for (const node of [a, b]) {
+        forward[node] = forward[node].filter(arc => arc.edge !== edge);
+        reverse[node] = reverse[node].filter(arc => arc.edge !== edge);
       }
-
-      const marks = [{ t: 0, node: a }, ...(splits.get(edge) || []), { t: 1, node: b }];
+      const marks = [{ t: 0, node: a }, ...points, { t: 1, node: b }];
       marks.sort((first, second) => first.t - second.t);
       for (let i = 1; i < marks.length; i += 1) {
         const from = marks[i - 1];
         const to = marks[i];
         const share = to.t - from.t;
-        if (maskAB & bit) addArc(from.node, to.node, meters * share, seconds * share, edge);
-        if (maskBA & bit) addArc(to.node, from.node, meters * share, seconds * share, edge);
+        const meters = weights.meters * share;
+        const seconds = weights.seconds * share;
+        if (weights.ab) {
+          const arc = makeArc(from.node, to.node, meters, seconds, edge, objective);
+          forward[from.node].push(arc);
+          reverse[to.node].push(arc);
+        }
+        if (weights.ba) {
+          const arc = makeArc(to.node, from.node, meters, seconds, edge, objective);
+          forward[to.node].push(arc);
+          reverse[from.node].push(arc);
+        }
       }
-    });
+    }
 
-    // The smallest allowed cost-to-chord ratio keeps the heuristic admissible,
-    // including projected coordinates and virtual nodes inside an edge.
-    const lowerBound = Number.isFinite(heuristicScale) ? heuristicScale * (1 - 1e-12) : 0;
     const [, targetX, targetY] = nodes[endNode];
     const heuristic = node => {
       const [, x, y] = nodes[node];
-      return Math.hypot(targetX - x, targetY - y) * lowerBound;
+      return Math.hypot(targetX - x, targetY - y) * base.lowerBound;
     };
-    return { nodes, forward, reverse, startNode, endNode, heuristic };
+    return { nodes, forward, reverse, startNode, endNode, heuristic, virtual };
   }
 
   function before(a, b) {
@@ -182,6 +231,141 @@
     return label;
   }
 
+  function allDistances(adjacency, source, backward) {
+    const best = new Float64Array(adjacency.length).fill(Infinity);
+    const queue = new MinHeap();
+    best[source] = 0;
+    queue.push({ node: source, cost: 0, priority: 0 });
+    while (queue.peek()) {
+      const { node, cost } = queue.pop();
+      if (cost !== best[node]) continue;
+      for (const arc of adjacency[node]) {
+        const next = backward ? arc.from : arc.to;
+        const candidate = cost + arc.cost;
+        if (candidate >= best[next]) continue;
+        best[next] = candidate;
+        queue.push({ node: next, cost: candidate, priority: candidate });
+      }
+    }
+    return best;
+  }
+
+  function largestWeakComponent(base) {
+    const { forward, reverse } = base;
+    const seen = new Uint8Array(forward.length);
+    let largest = [];
+    for (let node = 0; node < forward.length; node += 1) {
+      if (seen[node] || (!forward[node].length && !reverse[node].length)) continue;
+      const component = [node];
+      seen[node] = 1;
+      for (let i = 0; i < component.length; i += 1) {
+        for (const arc of forward[component[i]]) {
+          if (seen[arc.to]) continue;
+          seen[arc.to] = 1;
+          component.push(arc.to);
+        }
+        for (const arc of reverse[component[i]]) {
+          if (seen[arc.from]) continue;
+          seen[arc.from] = 1;
+          component.push(arc.from);
+        }
+      }
+      if (component.length > largest.length) largest = component;
+    }
+    return largest;
+  }
+
+  function landmarkTables(data, base) {
+    if (base.landmarks !== null) return base.landmarks;
+    const component = largestWeakComponent(base);
+    const candidates = component.filter(node => base.forward[node].length && base.reverse[node].length);
+    const pool = candidates.length ? candidates : component;
+    const tables = [];
+    const gaps = new Float64Array(pool.length).fill(Infinity);
+    let pick = 0;
+    for (let i = 1; i < pool.length; i += 1) {
+      if (data.nodes[pool[i]][1] < data.nodes[pool[pick]][1]) pick = i;
+    }
+    while (pick >= 0 && tables.length < 8 && tables.length < pool.length) {
+      const node = pool[pick];
+      tables.push({
+        from: allDistances(base.forward, node, false),
+        to: allDistances(base.reverse, node, true)
+      });
+      const [, x, y] = data.nodes[node];
+      gaps[pick] = -1;
+      pick = -1;
+      for (let i = 0; i < pool.length; i += 1) {
+        if (gaps[i] < 0) continue;
+        const [, candidateX, candidateY] = data.nodes[pool[i]];
+        const separation = (candidateX - x) ** 2 + (candidateY - y) ** 2;
+        gaps[i] = Math.min(gaps[i], separation);
+        if (pick < 0 || gaps[i] > gaps[pick]) pick = i;
+      }
+    }
+    base.landmarks = tables;
+    return tables;
+  }
+
+  function prepare(data, { mode, objective = "distance" }) {
+    const base = baseGraph(data, mode, objective);
+    const cached = base.landmarks !== null;
+    const landmarks = landmarkTables(data, base);
+    return { landmarkCount: landmarks.length, cached };
+  }
+
+  function altEstimate(data, graph, base, tables) {
+    const count = data.nodes.length;
+    function distancesAt(node, from, to) {
+      const split = graph.virtual.get(node);
+      if (!split) return [from[node], to[node]];
+      const weights = base.weights[split.edge];
+      if (!weights) return [Infinity, Infinity];
+      const [a, b] = data.edges[split.edge];
+      const first = split.t * weights.cost;
+      const last = (1 - split.t) * weights.cost;
+      // Apply the arc's own direction when reaching or leaving a snap point.
+      return [
+        Math.min(weights.ab ? from[a] + first : Infinity, weights.ba ? from[b] + last : Infinity),
+        Math.min(weights.ab ? last + to[b] : Infinity, weights.ba ? first + to[a] : Infinity)
+      ];
+    }
+
+    function rowBound(fromNode, toNode, fromTarget, toTarget) {
+      // Either case proves that this node cannot reach the destination.
+      if ((fromNode !== Infinity && fromTarget === Infinity) ||
+          (toTarget !== Infinity && toNode === Infinity)) return Infinity;
+      // Directed triangle inequalities, evaluated only when both terms exist.
+      const fromBound = fromNode === Infinity ? 0 : fromTarget - fromNode;
+      const toBound = toTarget === Infinity ? 0 : toNode - toTarget;
+      return Math.max(fromBound, toBound);
+    }
+
+    const rows = tables.map(({ from, to }) => {
+      const [fromTarget, toTarget] = distancesAt(graph.endNode, from, to);
+      const [fromSource, toSource] = distancesAt(graph.startNode, from, to);
+      const splitDistances = Array.from(graph.virtual.keys(), node => distancesAt(node, from, to));
+      return { from, to, fromTarget, toTarget, splitDistances, strength: rowBound(fromSource, toSource, fromTarget, toTarget) };
+    });
+    // The most informative landmarks for this pair keep lookup work low.
+    rows.sort((a, b) => b.strength - a.strength);
+    const active = rows.slice(0, 3);
+    const cached = new Float64Array(graph.nodes.length).fill(-1);
+    return node => {
+      if (node === graph.endNode) return 0;
+      if (cached[node] >= 0) return cached[node];
+      let lower = 0;
+      for (const row of active) {
+        let fromNode = row.from[node];
+        let toNode = row.to[node];
+        if (node >= count) [fromNode, toNode] = row.splitDistances[node - count];
+        lower = Math.max(lower, rowBound(fromNode, toNode, row.fromTarget, row.toTarget));
+      }
+      cached[node] = Math.max(graph.heuristic(node), lower * (1 - 1e-12));
+      return cached[node];
+    };
+  }
+
   function forwardPath(via, node) {
     const arcs = [];
     while (via[node]) {
@@ -193,7 +377,7 @@
   }
 
   function makeResult(id, trace, origin, arcs) {
-    if (!arcs) return { id, distance: Infinity, seconds: Infinity, cost: Infinity, path: [], edgePath: [], trace };
+    if (!arcs) return { id, distance: Infinity, seconds: Infinity, cost: Infinity, hops: Infinity, path: [], edgePath: [], trace };
     let distance = 0;
     let seconds = 0;
     let cost = 0;
@@ -206,12 +390,14 @@
       path.push(arc.to);
       edgePath.push(arc.edge);
     }
-    return { id, distance, seconds, cost, path, edgePath, trace };
+    return { id, distance, seconds, cost, hops: edgePath.length, path, edgePath, trace };
   }
 
   function oneDirection(graph, id, estimate) {
     const { nodes, forward, startNode, endNode } = graph;
-    const search = makeSearch(nodes.length, startNode, estimate(startNode));
+    const first = estimate(startNode);
+    if (!Number.isFinite(first)) return makeResult(id, [], startNode, null);
+    const search = makeSearch(nodes.length, startNode, first);
     const trace = [];
     for (let label = nextLabel(search); label; label = nextLabel(search)) {
       search.queue.pop();
@@ -223,9 +409,36 @@
         const next = arc.to;
         const candidate = cost + arc.cost;
         if (search.settled[next] || candidate >= search.best[next]) continue;
+        const heuristic = estimate(next);
+        if (!Number.isFinite(heuristic)) continue;
         search.via[next] = arc;
         search.best[next] = candidate;
-        search.queue.push({ node: next, cost: candidate, priority: candidate + estimate(next) });
+        search.queue.push({ node: next, cost: candidate, priority: candidate + heuristic });
+      }
+    }
+    return makeResult(id, trace, startNode, null);
+  }
+
+  function teachingSearch(graph, breadthFirst) {
+    const { nodes, forward, startNode, endNode } = graph;
+    const id = breadthFirst ? "bfs" : "dfs";
+    const via = new Array(nodes.length);
+    const discovered = new Uint8Array(nodes.length);
+    const frontier = [{ node: startNode, arc: null }];
+    const trace = [];
+    let head = 0;
+    while (breadthFirst ? head < frontier.length : frontier.length > 0) {
+      const { node, arc: previous } = breadthFirst ? frontier[head++] : frontier.pop();
+      if (discovered[node]) continue;
+      discovered[node] = 1;
+      via[node] = previous;
+      trace.push([node, previous?.from ?? -1, 0]);
+      if (node === endNode) return makeResult(id, trace, startNode, forwardPath(via, node));
+      const arcs = forward[node];
+      for (let i = 0; i < arcs.length; i += 1) {
+        const arc = arcs[breadthFirst ? i : arcs.length - i - 1];
+        if (discovered[arc.to]) continue;
+        frontier.push({ node: arc.to, arc });
       }
     }
     return makeResult(id, trace, startNode, null);
@@ -281,21 +494,33 @@
     return makeResult(id, trace, startNode, arcs);
   }
 
-  function compute(data, { start, end, mode, objective = "distance" }) {
-    if (objective !== "distance" && objective !== "time") throw new RangeError("Unknown objective: " + objective);
-    const graph = buildGraph(data, start, end, mode, objective);
+  function compute(data, { start, end, mode, objective = "distance", algorithms = ALGORITHMS }) {
+    if (!Array.isArray(algorithms) || algorithms.some(id => !ALGORITHMS.includes(id))) {
+      throw new RangeError("Unknown search algorithm");
+    }
+    const base = baseGraph(data, mode, objective);
+    const graph = buildGraph(data, start, end, base, objective);
+    const tables = algorithms.includes("alt") ? landmarkTables(data, base) : [];
     const { nodes, startNode, endNode } = graph;
+    const runners = {
+      dijkstra: () => oneDirection(graph, "dijkstra", () => 0),
+      astar: () => oneDirection(graph, "astar", graph.heuristic),
+      bidirectional: () => twoDirections(graph),
+      bfs: () => teachingSearch(graph, true),
+      dfs: () => teachingSearch(graph, false),
+      alt: () => oneDirection(graph, "alt", altEstimate(data, graph, base, tables))
+    };
     return {
       nodes, startNode, endNode, mode, objective,
-      results: [
-        oneDirection(graph, "dijkstra", () => 0),
-        oneDirection(graph, "astar", graph.heuristic),
-        twoDirections(graph)
-      ]
+      results: algorithms.map(id => {
+        const before = now();
+        const result = runners[id]();
+        return { ...result, elapsedMs: now() - before };
+      })
     };
   }
 
-  const api = { snap, compute };
+  const api = { snap, compute, prepare };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.YanyuanRouting = api;
 })(globalThis);

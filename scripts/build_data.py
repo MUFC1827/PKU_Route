@@ -14,10 +14,18 @@ LON0, LAT0 = 116.303, 39.991
 DEG_M = EARTH_M * radians(1)
 YES = {'yes', 'permissive', 'designated', 'official'}
 NO = {'no', 'private', 'permit', 'customers', 'destination', 'forestry', 'agricultural', 'use_sidepath'}
-ROAD = {'living_street', 'service', 'residential', 'unclassified', 'tertiary', 'secondary', 'primary'}
+LOCAL_ROAD = {'living_street', 'service', 'residential', 'unclassified', 'tertiary', 'secondary', 'primary'}
+ROAD = LOCAL_ROAD | {'tertiary_link', 'secondary_link', 'primary_link', 'trunk', 'trunk_link'}
 WALK = ROAD | {'footway', 'pedestrian', 'path', 'steps', 'track'}
-BIKE = ROAD | {'cycleway', 'track'}
+BIKE = ROAD | {'cycleway'}
 OBSTACLES = {'block', 'bollard', 'cycle_barrier', 'kerb', 'stile', 'turnstile'}
+WALK_ONLY = {'footway', 'path', 'steps', 'pedestrian', 'track'}
+# OSM tags the West Gate node foot=yes but its short adjoining links
+# cycleway. PKU describes the gate as pedestrian and bicycle access.
+WEST_GATE_SHARED_LINKS = {'240825501', '970687426', '970687427'}
+WEST_GATE_SOURCE = 'https://news.pku.edu.cn/mtbdnew/284-199411.htm'
+BOYA_TOWER = 240825562
+BOYA_SOURCE = 'https://fdcb.pku.edu.cn/yyww/wwxx/0322a24e16a748928a26e260ff721b76.htm'
 
 
 def tags(element):
@@ -72,8 +80,11 @@ def way_modes(properties):
     if not highway or highway not in WALK | BIKE or properties.get('area') == 'yes' or properties.get('indoor') == 'yes':
         return 0, 0
     forward, backward = 0, 0
-    for key, bit, normal in [('foot', 1, highway in WALK), ('bicycle', 2, highway in BIKE), ('motorcar', 4, highway in ROAD)]:
-        if key != 'foot' and highway == 'steps':
+    # Trunk carriageways and motorway-style ramps require explicit pedestrian
+    # or bicycle permission. Dedicated sidewalks are separate OSM ways.
+    active_road = highway not in {'trunk', 'trunk_link', 'primary_link', 'secondary_link'} and properties.get('motorroad') != 'yes'
+    for key, bit, normal in [('foot', 1, highway in WALK and active_road), ('bicycle', 2, highway in BIKE and active_road), ('motorcar', 4, highway in ROAD)]:
+        if key != 'foot' and highway in WALK_ONLY:
             continue
         if key == 'motorcar' and highway not in ROAD:
             continue
@@ -170,6 +181,30 @@ PLACES = [
 ]
 
 
+SURROUNDINGS = [
+    ('global-village', '中关新园', '园区', 'relation', 17308247, ['北大中关新园', '中关新园校区', '中关新园宾馆']),
+    ('chengze', '承泽园', '园区', 'relation', 17308238, ['北京大学承泽园', '承泽园社区']),
+    ('changchun', '畅春园', '园区', 'relation', 17308236, ['北京大学畅春园', '畅春园社区']),
+    ('changchun-new', '畅春新园', '园区', 'way', 628052920, ['北大畅春新园', '畅春新园宿舍']),
+    ('weixiu', '蔚秀园', '园区', 'relation', 17308235, ['北大蔚秀园', '蔚秀园社区']),
+    ('yandong', '燕东园', '园区', 'relation', 17308243, ['燕东园社区', '北京大学燕东园']),
+    ('zhongguanyuan-north', '中关园北区', '园区', 'relation', 17308245, ['中关园', '北大中关园北区']),
+    ('zhongguanyuan-south', '中关园南区', '园区', 'relation', 17308248, ['北大中关园南区']),
+    ('nsd', '国家发展研究院', '教学', 'relation', 17308239, ['北大国发院', '国发院', '承泽园院区']),
+    ('physics', '物理学院', '教学', 'relation', 17308240, ['北大物理学院', '物院', '物理学院园区']),
+    ('chemistry', '化学与分子工程学院', '教学', 'relation', 17308246, ['化院', '北大化学学院', '化学学院']),
+    ('yanyuan-building', '燕园大厦', '地标', 'way', 680594294, ['北大燕园大厦']),
+    ('changchun-dining', '畅春园食堂', '餐饮', 'way', 849765887, ['畅春园餐厅']),
+    ('gate-west-side', '西侧门', '校门', 'node', 380721886, ['北大西侧门', '西侧机动车门']),
+    ('gate-southwest', '西南门', '校门', 'node', 2485149510, ['北大西南门']),
+]
+
+# The office supplies a schematic, not a surveyed entrance. Anchor near
+# Zhongguancun North Street's east-side sidewalk, south of the southeast gate.
+WICT_APPROXIMATE = (116.31014, 39.98842)
+WICT_SOURCE = 'https://wict.pku.edu.cn/gywm/lxwm1/index.htm'
+
+
 def build(osm_path, version):
     root = ElementTree.parse(osm_path).getroot()
     nodes = {int(e.get('id')): e for e in root.findall('node')}
@@ -177,12 +212,20 @@ def build(osm_path, version):
     relations = {int(e.get('id')): e for e in root.findall('relation')}
     points = {ident: (float(e.get('lon')), float(e.get('lat'))) for ident, e in nodes.items()}
     boundary = [points[id] for id in refs(ways[CAMPUS])]
-    in_scope = {ident for ident, point in points.items() if contains(point, boundary)}
+    limits = root.find('bounds')
+    if limits is None:
+        raise ValueError('The OSM extract must retain its source bounding box.')
+    west, south, east, north = (float(limits.get(key)) for key in ('minlon', 'minlat', 'maxlon', 'maxlat'))
+    coverage = [(west, south), (east, south), (east, north), (west, north), (west, south)]
+    in_scope = {ident for ident, (lon, lat) in points.items() if west <= lon <= east and south <= lat <= north}
     node_access = {ident: node_modes(tags(nodes[ident])) for ident in in_scope}
 
     road_segments = []
+    named_roads = {}
     for way in ways.values():
         properties = tags(way)
+        if way.get('id') in WEST_GATE_SHARED_LINKS and 'foot' not in properties:
+            properties['foot'] = 'yes'
         forward, backward = way_modes(properties)
         if not (forward | backward):
             continue
@@ -193,30 +236,33 @@ def build(osm_path, version):
             permitted_on_both = node_access[a] & node_access[b]
             if not ((forward | backward) & permitted_on_both):
                 continue
-            midpoint = tuple((p + q) / 2 for p, q in zip(points[a], points[b]))
-            if not contains(midpoint, boundary):
-                continue
             length = distance(points[a], points[b])
             if length <= 0.01:
                 continue
             road_segments.append([a, b, round(length, 3), forward & permitted_on_both, backward & permitted_on_both,
                                   properties['highway'], properties.get('name', ''), way.get('id')])
+            if properties.get('name'):
+                for ident in (a, b):
+                    named_roads.setdefault(ident, set()).add(properties['name'])
     used = sorted({node for segment in road_segments for node in segment[:2]})
     indexes = {node: i for i, node in enumerate(used)}
     graph_nodes = [[str(node), *project(points[node])] for node in used]
     graph_edges = [[indexes[a], indexes[b], *rest] for a, b, *rest in road_segments]
 
-    headings = list(PLACES)
+    headings = list(PLACES) + [entry for entry in SURROUNDINGS if entry[4] in {'node': nodes, 'way': ways, 'relation': relations}[entry[3]]]
     buildings = []
 
-    def add_building(geometry, properties):
+    def add_building(geometry, properties, way_id=None):
         if len(geometry) < 4 or geometry[0] != geometry[-1] or not all(node in points for node in geometry):
             return
         if not any(node in in_scope for node in geometry):
             return
         height, basis = building_height(properties)
-        buildings.append({'ring': [project(points[node]) for node in geometry], 'height': height,
-                          'heightBasis': basis, 'name': properties.get('name:zh', properties.get('name', ''))})
+        record = {'ring': [project(points[node]) for node in geometry], 'height': height,
+                  'heightBasis': basis, 'name': properties.get('name:zh', properties.get('name', ''))}
+        if way_id == BOYA_TOWER:
+            record.update({'height': 37, 'heightBasis': 'pku-heritage', 'shape': 'pagoda', 'tiers': 13, 'source': BOYA_SOURCE})
+        buildings.append(record)
 
     for wid, way in ways.items():
         properties = tags(way)
@@ -224,10 +270,10 @@ def build(osm_path, version):
         if not category or category == 'no':
             continue
         line = refs(way)
-        add_building(line, properties)
+        add_building(line, properties, wid)
         name = properties.get('name', '')
         label = re.fullmatch(r'(\d{2})\s*(?:号?楼)?', name)
-        if label and category in {'apartments', 'dormitory'} and any(node in in_scope for node in line):
+        if label and category in {'apartments', 'dormitory'} and any(node in in_scope and contains(points[node], boundary) for node in line):
             number = label.group(1)
             headings.append((f'dorm-{number}', f'燕园{number}楼', '宿舍', 'way', wid,
                              [number, f'{number}楼', f'{number}号楼', f'宿舍{number}', f'{number}楼宿舍', f'{number}号宿舍', f'燕园{number}号楼']))
@@ -247,6 +293,25 @@ def build(osm_path, version):
         if len(ring) >= 4 and ring[0] == ring[-1] and all(node in points for node in ring) and any(node in in_scope for node in ring):
             parks.append([project(points[node]) for node in ring])
 
+    lake = relations[21716245]
+    water_rings = ring_members(lake, ways)
+    water_members = {int(member.get('ref')) for member in lake.findall('member') if member.get('type') == 'way'}
+    for ident, way in ways.items():
+        if ident in water_members:
+            continue
+        properties = tags(way)
+        if properties.get('natural') != 'water' and properties.get('waterway') != 'riverbank':
+            continue
+        ring = refs(way)
+        if len(ring) >= 4 and ring[0] == ring[-1] and all(node in points for node in ring) and any(node in in_scope for node in ring):
+            water_rings.append(ring)
+    for ident, relation in relations.items():
+        if ident == 21716245 or tags(relation).get('natural') != 'water':
+            continue
+        for ring in ring_members(relation, ways):
+            if all(node in points for node in ring) and any(node in in_scope for node in ring):
+                water_rings.append(ring)
+
     def geometry(typ, ident):
         if typ == 'node':
             return [ident]
@@ -255,12 +320,14 @@ def build(osm_path, version):
         return [node for ring in ring_members(relations[ident], ways) for node in ring[:-1]]
 
     places = []
+    areas = [{'name': '燕园主校区', 'id': 'main-campus', 'ring': [project(point) for point in boundary]}]
     for ident, name, kind, typ, source, aliases in headings:
         shape = [nid for nid in geometry(typ, source) if nid in points]
         if not shape:
             continue
         center = tuple(sum(points[nid][axis] for nid in shape) / len(shape) for axis in range(2))
-        entries = [nid for nid in shape if tags(nodes[nid]).get('entrance') not in {None, 'no', 'exit'}]
+        entries = [nid for nid in shape if tags(nodes[nid]).get('entrance') not in {None, 'no', 'exit'}
+                   or tags(nodes[nid]).get('barrier') in {'gate', 'border_control', 'lift_gate'}]
         known = typ == 'node' or bool(entries)
         if typ == 'node':
             anchors = [center]
@@ -271,16 +338,44 @@ def build(osm_path, version):
             anchors = [points[nid] for nid in shape if points[nid][0] >= eastern - .00020]
         else:
             anchors = [points[nid] for nid in shape]
+        if kind == '园区':
+            rings = [refs(ways[source])] if typ == 'way' else ring_members(relations[source], ways)
+            for ring in rings:
+                if all(nid in points for nid in ring):
+                    areas.append({'id': ident, 'name': name, 'ring': [project(points[nid]) for nid in ring]})
         places.append({'id': ident, 'name': name, 'kind': kind, 'aliases': aliases, 'position': project(center),
                        'anchors': [project(point) for point in anchors], 'knownEntrance': known,
                        'source': f'{typ}/{source}'})
 
+    if west <= WICT_APPROXIMATE[0] <= east and south <= WICT_APPROXIMATE[1] <= north:
+        position = project(WICT_APPROXIMATE)
+        places.append({'id': 'wict', 'name': '王选计算机研究所附近', 'kind': '教学',
+                       'aliases': ['王选所', '王选研究所', '王选计算机研究所', '北大王选所', '计算机科学技术研究所'],
+                       'position': position, 'anchors': [position], 'knownEntrance': False, 'source': WICT_SOURCE})
+
+    signals = []
+    trees = []
+    for ident in sorted(in_scope):
+        properties = tags(nodes[ident])
+        if properties.get('natural') == 'tree':
+            recorded = re.fullmatch(r'(\d+(?:\.\d+)?)\s*m?', properties.get('height', ''))
+            x, y = project(points[ident])
+            trees.append({'id': str(ident), 'x': x, 'y': y,
+                          'height': float(recorded.group(1)) if recorded else None})
+        if properties.get('highway') != 'traffic_signals' and properties.get('crossing') != 'traffic_signals' and properties.get('crossing:signals') != 'yes':
+            continue
+        label = properties.get('name') or ' / '.join(sorted(named_roads.get(ident, ()))) or '交通信号灯'
+        x, y = project(points[ident])
+        signals.append({'id': str(ident), 'x': x, 'y': y, 'name': label})
+
     return {'snapshot': version, 'source': 'https://www.openstreetmap.org/way/1330709889',
             'license': 'https://opendatacommons.org/licenses/odbl/1-0/',
             'attribution': '© OpenStreetMap contributors',
+            'sources': {'westGate': WEST_GATE_SOURCE, 'boyaTower': BOYA_SOURCE, 'wict': WICT_SOURCE},
             'nodes': graph_nodes, 'edges': graph_edges, 'places': places, 'buildings': buildings, 'parks': parks,
+            'coverage': [project(point) for point in coverage], 'areas': areas, 'signals': signals, 'trees': trees,
             'boundary': [project(point) for point in boundary],
-            'water': [[project(points[node]) for node in ring] for ring in ring_members(relations[21716245], ways)]}
+            'water': [[project(points[node]) for node in ring] for ring in water_rings]}
 
 
 def main():
@@ -291,7 +386,7 @@ def main():
     args = options.parse_args()
     data = build(args.osm, args.snapshot)
     args.out.write_text('/* © OpenStreetMap contributors. Data derived under ODbL 1.0. */\nwindow.YANYUAN = ' + json.dumps(data, ensure_ascii=False, separators=(',', ':')) + ';\n', encoding='utf-8')
-    print({field: len(data[field]) for field in ('nodes', 'edges', 'places', 'buildings')})
+    print({field: len(data[field]) for field in ('nodes', 'edges', 'places', 'buildings', 'areas', 'signals', 'trees')})
     print('road segments by mode:', {mode: sum(bool((edge[3] | edge[4]) & bit) for edge in data['edges'])
                                             for mode, bit in [('walk', 1), ('bike', 2), ('car', 4)]})
     print('searched places:', dict(Counter(place['kind'] for place in data['places'])))

@@ -14,7 +14,7 @@ const inlined = html
   })
   .replace("</body>", () => `${scriptFiles.map(file => `<script>\n${read(file).replace(/<\/script/gi, "<\\/script")}\n</script>`).join("\n")}\n</body>`);
 
-if (scriptFiles.join("|") !== "data.js|routing.js|street.js|app.js") {
+if (scriptFiles.join("|") !== "data.js|routing.js|atlas.js|street.js|app.js") {
   throw new Error("Unexpected runtime scripts in index.html");
 }
 fs.writeFileSync(target, inlined, "utf8");
