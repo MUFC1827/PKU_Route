@@ -17,7 +17,7 @@
   };
   const smallPaths = new Set(["footway", "path", "steps", "pedestrian"]);
   const colors = {
-    canvas: "#e6ece7", campus: "#eff2e6", boundary: "#a0ae99", grid: "#dce4dc",
+    canvas: "#efeeeb", campus: "#f1dcdf", boundary: "#88394b", annex: "#f1e3c6", annexBorder: "#92703d", grid: "#e6e3dd",
     tree: "#dce9ce", water: "#a8d0dd", waterEdge: "#8bbcc8", building: "#c9d1c9",
     buildingLine: "#b9c5ba", road: "#fffef8", roadRim: "#cbd6c7", trail: "#99aa92",
     forward: "#387c9d", reverse: "#b07b46", route: "#943c4a", ink: "#344240"
@@ -35,9 +35,30 @@
   const fmt = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 0 });
   const subsecond = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 1 });
   const homeKey = "yanyuan-route-lab.home.v1";
-  const footprint = Array.isArray(data.coverage?.[0]) ? data.coverage : data.boundary;
-  const bounds = data.coverage?.length === 4 && data.coverage.every(Number.isFinite) ? data.coverage
-    : footprint.reduce(([w, s, e, n], [x, y]) => [Math.min(w, x), Math.min(s, y), Math.max(e, x), Math.max(n, y)], [Infinity, Infinity, -Infinity, -Infinity]);
+  const nodePoints = data.nodes.map(([, x, y]) => [x, y]);
+  const displayEdges = Array.isArray(data.mapEdges) ? data.mapEdges.map(index => data.edges[index]).filter(Boolean) : data.edges;
+  const mapEdges = displayEdges.map(([a, b, , forward, backward, kind]) => ({
+    a, b, access: forward | backward, small: smallPaths.has(kind), box: boundsOf([nodePoints[a], nodePoints[b]])
+  }));
+  const contextEdges = (data.contextEdges ?? []).map(index => {
+    const [start, end] = data.edges[index];
+    const points = [nodePoints[start], nodePoints[end]];
+    return { points, box: boundsOf(points) };
+  });
+  const zones = (data.areas?.length ? data.areas : [{ id: "main-campus", ring: data.boundary }])
+    .filter(item => item.ring?.length > 2)
+    .map(item => ({ ...item, ring: consistentRing(item.ring), box: boundsOf(item.ring) }));
+  const bounds = boundsOf(zones.flatMap(zone => zone.ring));
+  const parks = (data.parks ?? []).map(ring => ({ ring, box: boundsOf(ring) }));
+  const lakes = data.water.map(ring => ({ ring, box: boundsOf(ring) }));
+  const waterHoles = (data.waterHoles ?? []).map(item => item.ring ?? item).map(ring => ({ ring, box: boundsOf(ring) }));
+  const structures = data.buildings.map(building => ({ building, box: boundsOf(building.ring) }));
+  const lakeLabel = data.water[0]?.reduce(([x, y], [a, b], _, ring) => [x + a / ring.length, y + b / ring.length], [0, 0]);
+  const campusLabels = data.places.filter(place => withinCampus(place.position));
+  const campusSignals = (data.signals ?? []).filter(signal => signal.withinCampus ?? withinCampus([signal.x, signal.y]));
+  const outsideSignalByNode = new Map((data.signals ?? []).filter(signal => signal.withinCampus === false)
+    .map(signal => [String(signal.id), signal]));
+  const routeSignalCache = new WeakMap();
   const center = [(bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2];
   const camera = { x: center[0], y: center[1], zoom: 1, tilt: 0 };
   const panels = new Map();
@@ -62,6 +83,8 @@
   }
   $("comparison-grid").append(fragment);
   const baseLayers = new WeakMap();
+  const fitBasemaps = new Map();
+  const rendered = new WeakMap();
   const state = {
     mode: "walk", objective: "distance", algorithm: "astar", picking: "start", view: "map", filter: "all",
     computed: null, frame: 0, animation: 0, home: null, street: null, mapMode: null
@@ -69,6 +92,69 @@
   let tiltAnimation = 0;
   let stopFlight = null;
   let resizeTimer = 0;
+  let pendingDraw = 0;
+  let settleTimer = 0;
+  let cameraInMotion = false;
+  let lastReport = null;
+
+  function boundsOf(points) {
+    let west = Infinity, south = Infinity, east = -Infinity, north = -Infinity;
+    for (const [x, y] of points) {
+      if (x < west) west = x;
+      if (x > east) east = x;
+      if (y < south) south = y;
+      if (y > north) north = y;
+    }
+    return [west, south, east, north];
+  }
+
+  function overlaps(a, b) {
+    return a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
+  }
+
+  function consistentRing(ring) {
+    let twiceArea = 0;
+    for (let i = 0; i < ring.length; i += 1) {
+      const [x, y] = ring[i];
+      const [a, b] = ring[(i + 1) % ring.length];
+      twiceArea += x * b - a * y;
+    }
+    return twiceArea < 0 ? ring.slice().reverse() : ring;
+  }
+
+  function withinCampus([x, y]) {
+    return zones.some(({ ring, box }) => {
+      if (x < box[0] || x > box[2] || y < box[1] || y > box[3]) return false;
+      let inside = false;
+      for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const [a, b] = ring[i];
+        const [c, d] = ring[j];
+        if ((b > y) !== (d > y) && x < (c - a) * (y - b) / (d - b) + a) inside = !inside;
+      }
+      return inside;
+    });
+  }
+
+  function viewportFor(p) {
+    const margin = 22;
+    const box = [-margin, -margin, p.width + margin, p.height + margin];
+    const [w, s] = p.world([box[0], box[3]]);
+    const [e, n] = p.world([box[2], box[1]]);
+    return {
+      screen: box,
+      world: p.tilt ? null : [Math.max(w, bounds[0] - 100), Math.max(s, bounds[1] - 100),
+        Math.min(e, bounds[2] + 100), Math.min(n, bounds[3] + 100)]
+    };
+  }
+
+  function visible(box, p, view, height = 0) {
+    if (view.world) return overlaps(box, view.world);
+    const [w, s, e, n] = box;
+    const corners = [[w, s], [w, n], [e, s], [e, n]];
+    const outline = corners.map(point => p.pixel(point));
+    if (height > 0) for (const point of corners) outline.push(p.pixel(point, height));
+    return overlaps(boundsOf(outline), view.screen);
+  }
 
   function getHome() {
     try { return localStorage.getItem(homeKey); } catch { return null; }
@@ -101,6 +187,7 @@
   function buttonGroup(id, field, value) {
     $(id).querySelectorAll(`button[data-${field}]`).forEach(button => {
       const active = button.getAttribute(`data-${field}`) === value;
+      if (button.getAttribute("aria-pressed") === String(active)) return;
       button.classList.toggle("is-active", active);
       button.setAttribute("aria-pressed", String(active));
     });
@@ -288,7 +375,13 @@
 
   function report() {
     const result = selectedResult();
-    if (!result) return;
+    if (!result) {
+      lastReport = null;
+      return;
+    }
+    const progressKey = `${state.view}:${state.filter}:${state.frame}:${Boolean(state.animation)}:${$("algorithm-details").open}`;
+    if (lastReport?.result === result && lastReport.progressKey === progressKey) return;
+    lastReport = { result, progressKey };
     $("distance").textContent = Number.isFinite(result.distance) ? `${fmt.format(result.distance)} 米` : "无可达路线";
     $("travel-time").textContent = travelTime(result.seconds);
     const modeNote = result.id === "bfs" ? `BFS · ${Number.isFinite(result.hops) ? `${fmt.format(result.hops)} 条图边` : "不可达"}`
@@ -335,14 +428,42 @@
   }
 
   function staticLayer(surface, p, fit, ratio) {
-    const key = `${p.width}:${p.height}:${ratio}:${fit ? "fit" : [camera.x, camera.y, camera.zoom, p.tilt].join(":")}:${state.mode}`;
-    const cached = baseLayers.get(surface);
-    if (cached?.key === key) return cached.canvas;
-    const background = cached?.canvas ?? document.createElement("canvas");
-    background.width = Math.max(1, Math.round(p.width * ratio));
-    background.height = Math.max(1, Math.round(p.height * ratio));
+    const key = basemapKey(p, fit, ratio);
+    const cached = fit ? fitBasemaps.get(key) : baseLayers.get(surface);
+    if (cached?.key === key) return cached;
+    const overscan = fit ? 0 : Math.ceil(Math.min(p.width, p.height) * .23);
+    const layer = overscan ? expandedProjection(p, overscan) : p;
+    const background = !fit && cached ? cached.canvas : document.createElement("canvas");
+    background.width = Math.round(layer.width * ratio);
+    background.height = Math.round(layer.height * ratio);
     const ctx = background.getContext("2d");
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    paintBasemap(ctx, layer, fit);
+    const raster = { key, canvas: background, layer, overscan, width: p.width, height: p.height, ratio, mode: state.mode };
+    if (fit) {
+      if (fitBasemaps.size >= 8) fitBasemaps.clear();
+      fitBasemaps.set(key, raster);
+    } else baseLayers.set(surface, raster);
+    return raster;
+  }
+
+  function basemapKey(p, fit, ratio) {
+    return `${p.width}:${p.height}:${ratio}:${fit ? "fit" : [camera.x, camera.y, camera.zoom, p.tilt].join(":")}:${state.mode}`;
+  }
+
+  function expandedProjection(p, padding) {
+    return {
+      ...p, width: p.width + 2 * padding, height: p.height + 2 * padding,
+      pixel(point, elevation) {
+        const [x, y] = p.pixel(point, elevation);
+        return [x + padding, y + padding];
+      },
+      world: ([x, y]) => p.world([x - padding, y - padding])
+    };
+  }
+
+  function paintBasemap(ctx, p, fit) {
+    const view = viewportFor(p);
     ctx.fillStyle = colors.canvas;
     ctx.fillRect(0, 0, p.width, p.height);
     ctx.strokeStyle = colors.grid;
@@ -351,76 +472,147 @@
     for (let x = 0; x < p.width; x += 32) { ctx.moveTo(x, 0); ctx.lineTo(x, p.height); }
     for (let y = 0; y < p.height; y += 32) { ctx.moveTo(0, y); ctx.lineTo(p.width, y); }
     ctx.stroke();
-    const areas = data.areas?.length ? data.areas : [{ id: "main-campus", ring: data.boundary }];
+    drawContextRoads(ctx, p, view, fit);
+    const areas = zones.filter(area => visible(area.box, p, view));
+    if (!areas.length) return;
     for (const area of areas) {
-      if (!area.ring?.length) continue;
       newPath(ctx, area.ring, p.pixel, true);
-      ctx.fillStyle = area.id === "main-campus" ? colors.campus : "#eee9da";
+      ctx.fillStyle = isMainZone(area) ? colors.campus : colors.annex;
       ctx.fill();
-      ctx.strokeStyle = area.id === "main-campus" ? colors.boundary : "#aeaa94";
-      ctx.lineWidth = area.id === "main-campus" ? 1.2 : .8;
-      ctx.stroke();
     }
-    for (const ring of data.parks ?? []) {
+    const campusClip = new Path2D();
+    for (const area of areas) appendRing(campusClip, area.ring, p.pixel);
+    ctx.save();
+    ctx.clip(campusClip);
+    for (const { ring, box } of parks) {
+      if (!visible(box, p, view)) continue;
       newPath(ctx, ring, p.pixel, true);
-      ctx.fillStyle = colors.tree;
+      ctx.fillStyle = "#c7daa593";
       ctx.fill();
     }
-    for (const ring of data.water) {
-      newPath(ctx, ring, p.pixel, true);
-      ctx.fillStyle = colors.water;
-      ctx.fill();
-      ctx.strokeStyle = colors.waterEdge;
-      ctx.lineWidth = 1.1;
+    const water = new Path2D();
+    for (const { ring, box } of [...lakes, ...waterHoles]) {
+      if (visible(box, p, view)) appendRing(water, ring, p.pixel);
+    }
+    ctx.fillStyle = colors.water;
+    ctx.fill(water, "evenodd");
+    ctx.strokeStyle = colors.waterEdge;
+    ctx.lineWidth = 1.1;
+    ctx.stroke(water);
+    drawRoads(ctx, p, view);
+    const buildings = structures.filter(({ building, box }) => visible(box, p, view, building.height));
+    if (p.tilt) atlas.drawBuildings(ctx, buildings.map(({ building }) => building), p, colors);
+    else drawFlatBuildings(ctx, buildings, p);
+    if (!fit) drawSignals(ctx, p, campusSignals);
+    ctx.restore();
+    for (const area of areas) {
+      const main = isMainZone(area);
+      newPath(ctx, area.ring, p.pixel, true);
+      if (!main) ctx.setLineDash(fit ? [3, 2] : [6, 4]);
+      ctx.strokeStyle = "#fffaf2";
+      ctx.lineWidth = fit ? 2.6 : main ? 4.4 : 3.5;
       ctx.stroke();
+      ctx.strokeStyle = main ? colors.boundary : colors.annexBorder;
+      ctx.lineWidth = fit ? 1.1 : main ? 2.35 : 1.65;
+      ctx.stroke();
+      ctx.setLineDash([]);
     }
+    drawNames(ctx, p, fit);
+  }
+
+  function isMainZone(area) {
+    return area.scope === "main" || area.id === "main-campus";
+  }
+
+  function drawContextRoads(ctx, p, view, fit) {
+    const path = new Path2D();
+    for (const { points, box } of contextEdges) {
+      if (!visible(box, p, view)) continue;
+      const [a, b] = points.map(point => p.pixel(point));
+      path.moveTo(...a);
+      path.lineTo(...b);
+    }
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = "#fbf9f4";
+    ctx.lineWidth = fit ? 3 : between(p.scale * 6.3, 3.3, 6);
+    ctx.stroke(path);
+    ctx.strokeStyle = "#b8b5ad";
+    ctx.lineWidth = fit ? 1 : between(p.scale * 3.6, 1.25, 4.5);
+    ctx.stroke(path);
+  }
+
+  function drawRoads(ctx, p, view) {
     const bit = { walk: 1, bike: 2, car: 4 }[state.mode];
+    const projected = new Array(nodePoints.length);
+    const paths = Array.from({ length: 4 }, () => new Path2D());
+    const screen = view.screen;
+    for (const { a, b, box, access, small } of mapEdges) {
+      if (view.world && !overlaps(box, view.world)) continue;
+      const [ax, ay] = projected[a] ??= p.pixel(nodePoints[a]);
+      const [bx, by] = projected[b] ??= p.pixel(nodePoints[b]);
+      if (Math.max(ax, bx) < screen[0] || Math.min(ax, bx) > screen[2]
+        || Math.max(ay, by) < screen[1] || Math.min(ay, by) > screen[3]) continue;
+      const path = paths[(small ? 2 : 0) + Number(Boolean(access & bit))];
+      path.moveTo(ax, ay);
+      path.lineTo(bx, by);
+    }
     ctx.lineJoin = "round";
     ctx.lineCap = "round";
-    for (const group of [false, true]) {
-      ctx.beginPath();
-      for (const [a, b, , forward, backward, kind] of data.edges) {
-        if (smallPaths.has(kind)) continue;
-        if (Boolean((forward | backward) & bit) !== group) continue;
-        ctx.moveTo(...p.pixel(data.nodes[a].slice(1)));
-        ctx.lineTo(...p.pixel(data.nodes[b].slice(1)));
-      }
-      ctx.strokeStyle = group ? colors.roadRim : colors.trail;
-      ctx.globalAlpha = group ? .95 : .35;
-      ctx.lineWidth = group ? between(p.scale * 4.2, 1, 4) : .75;
-      ctx.stroke();
-      if (group) {
-        ctx.lineWidth = between(p.scale * 2.95, .55, 3);
-        ctx.strokeStyle = colors.road;
-        ctx.stroke();
-      }
-    }
-    for (const available of [false, true]) {
-      ctx.beginPath();
-      for (const [a, b, , forward, backward, kind] of data.edges) {
-        if (!smallPaths.has(kind) || Boolean((forward | backward) & bit) !== available) continue;
-        ctx.moveTo(...p.pixel(data.nodes[a].slice(1)));
-        ctx.lineTo(...p.pixel(data.nodes[b].slice(1)));
-      }
-      ctx.strokeStyle = available ? "#927c65" : "#9ba399";
-      ctx.lineWidth = available ? between(p.scale * 1.1, .8, 2) : .75;
-      ctx.globalAlpha = available ? .78 : .38;
-      ctx.setLineDash(p.scale >= .4 ? [3, 3] : [2, 2]);
-      ctx.stroke();
-    }
+    ctx.strokeStyle = colors.trail;
+    ctx.globalAlpha = .35;
+    ctx.lineWidth = .75;
+    ctx.stroke(paths[0]);
+    ctx.globalAlpha = .95;
+    ctx.strokeStyle = colors.roadRim;
+    ctx.lineWidth = between(p.scale * 4.2, 1, 4);
+    ctx.stroke(paths[1]);
+    ctx.strokeStyle = colors.road;
+    ctx.lineWidth = between(p.scale * 2.95, .55, 3);
+    ctx.stroke(paths[1]);
+    ctx.setLineDash(p.scale >= .4 ? [3, 3] : [2, 2]);
+    ctx.strokeStyle = "#9ba399";
+    ctx.lineWidth = .75;
+    ctx.globalAlpha = .38;
+    ctx.stroke(paths[2]);
+    ctx.strokeStyle = "#927c65";
+    ctx.lineWidth = between(p.scale * 1.1, .8, 2);
+    ctx.globalAlpha = .78;
+    ctx.stroke(paths[3]);
     ctx.setLineDash([]);
     ctx.globalAlpha = 1;
-    atlas.drawBuildings(ctx, data.buildings, p, colors);
-    if (!fit) drawSignals(ctx, p);
+  }
+
+  function drawFlatBuildings(ctx, buildings, p) {
+    const path = new Path2D();
+    for (const { building } of buildings) appendRing(path, building.ring, p.pixel);
+    ctx.fillStyle = colors.building;
+    ctx.strokeStyle = colors.buildingLine;
+    ctx.lineWidth = .55;
+    ctx.fill(path);
+    ctx.stroke(path);
+  }
+
+  function appendRing(path, ring, project) {
+    for (let i = 0; i < ring.length; i += 1) {
+      const [x, y] = project(ring[i]);
+      if (i === 0) path.moveTo(x, y);
+      else path.lineTo(x, y);
+    }
+    path.closePath();
+  }
+
+  function drawNames(ctx, p, fit) {
     ctx.font = fit ? "9px system-ui, sans-serif" : "500 12px system-ui, sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    const names = fit ? ["tower", "library", "gate-west", "global-village", "changchun"]
+    const names = new Set(fit ? ["tower", "library", "gate-west", "global-village", "changchun"]
       : ["tower", "gate-west", "gate-east", "gate-south", "gate-east-small", "jingyuan", "science", "library", "teaching-2", "hall", "gym", "jiayuan", "dorm-35", "newsun",
-        "global-village", "wict", "chengze", "changchun", "weixiu", "yandong", "changchun-new", "zhongguanyuan-north", "zhongguanyuan-south", "nsd"];
+        "global-village", "wict", "chengze", "changchun", "weixiu", "yandong", "changchun-new", "zhongguanyuan-north", "zhongguanyuan-south", "nsd"]);
+    const dorms = p.scale > 1.6 && !fit ? [placeById.get("dorm-45a"), placeById.get("dorm-45b"), placeById.get("dorm-45")].filter(Boolean) : [];
     const occupants = [];
-    for (const place of data.places) {
-      if (!names.includes(place.id) && !(p.scale > .9 && !fit)) continue;
+    for (const place of [...dorms, ...campusLabels.filter(place => !dorms.includes(place))]) {
+      if (!names.has(place.id) && !(p.scale > .9 && !fit)) continue;
       const label = place.id === "library" ? "图书馆" : place.id === "teaching-2" ? "二教" : place.name;
       const [x, y] = p.pixel(place.position);
       const half = ctx.measureText(label).width / 2;
@@ -428,24 +620,21 @@
       if (x < 10 || x > p.width - 10 || y < 10 || y > p.height - 10 || occupants.some(other => box[0] < other[2] && box[2] > other[0] && box[1] < other[3] && box[3] > other[1])) continue;
       occupants.push(box);
       ctx.lineWidth = 3.6;
-      ctx.strokeStyle = colors.campus;
+      ctx.strokeStyle = "#fffdf5";
       ctx.strokeText(label, x, y);
       ctx.fillStyle = colors.ink;
       ctx.fillText(label, x, y);
     }
-    if (data.water[0]) {
-      const lake = data.water[0].reduce(([x,y], [a,b]) => [x+a/data.water[0].length, y+b/data.water[0].length], [0,0]);
-      const [x,y] = p.pixel(lake);
+    if (lakeLabel) {
+      const [x, y] = p.pixel(lakeLabel);
       ctx.fillStyle = "#2f687c";
       ctx.font = fit ? "11px system-ui, sans-serif" : "600 13px system-ui, sans-serif";
       ctx.fillText("未名湖", x, y);
     }
-    baseLayers.set(surface, { key, canvas: background });
-    return background;
   }
 
-  function drawSignals(ctx, p) {
-    for (const signal of data.signals ?? []) {
+  function drawSignals(ctx, p, signals) {
+    for (const signal of signals) {
       const [x, y] = p.pixel([signal.x, signal.y]);
       if (x < 0 || x > p.width || y < 0 || y > p.height) continue;
       ctx.beginPath();
@@ -462,6 +651,16 @@
         ctx.fill();
       }
     }
+  }
+
+  function routeSignals(result) {
+    if (!result?.path.length || !outsideSignalByNode.size) return [];
+    let signals = routeSignalCache.get(result);
+    if (!signals) {
+      signals = result.path.map(node => outsideSignalByNode.get(String(state.computed.nodes[node][0]))).filter(Boolean);
+      routeSignalCache.set(result, signals);
+    }
+    return signals;
   }
 
   function drawMarker(ctx, point, label) {
@@ -481,27 +680,97 @@
     ctx.fillText(label, x, y);
   }
 
+  function paintPreview(ctx, raster, p) {
+    const previous = raster.layer;
+    if (!previous.tilt && !p.tilt) {
+      const [left, top] = p.pixel(previous.world([0, 0]));
+      const scale = p.scale / previous.scale;
+      ctx.drawImage(raster.canvas, left, top, previous.width * scale, previous.height * scale);
+      return;
+    }
+    const slices = 3;
+    const mesh = [];
+    for (let y = 0; y <= slices; y += 1) {
+      const row = [];
+      for (let x = 0; x <= slices; x += 1) {
+        const from = [previous.width * x / slices, previous.height * y / slices];
+        const to = p.pixel(previous.world(from));
+        row.push({ from, to });
+      }
+      mesh.push(row);
+    }
+    for (let y = 0; y < slices; y += 1) {
+      for (let x = 0; x < slices; x += 1) {
+        const a = mesh[y][x], b = mesh[y][x + 1], c = mesh[y + 1][x + 1], d = mesh[y + 1][x];
+        paintTriangle(ctx, raster, a, b, c);
+        paintTriangle(ctx, raster, a, c, d);
+      }
+    }
+  }
+
+  function paintTriangle(ctx, raster, a, b, c) {
+    const [x0, y0] = a.from;
+    const [x1, y1] = b.from;
+    const [x2, y2] = c.from;
+    const [u0, v0] = a.to;
+    const [u1, v1] = b.to;
+    const [u2, v2] = c.to;
+    if (![u0, v0, u1, v1, u2, v2].every(Number.isFinite)) return;
+    const dx1 = x1 - x0, dy1 = y1 - y0, dx2 = x2 - x0, dy2 = y2 - y0;
+    const det = dx1 * dy2 - dx2 * dy1;
+    const xx = ((u1 - u0) * dy2 - (u2 - u0) * dy1) / det;
+    const xy = ((u2 - u0) * dx1 - (u1 - u0) * dx2) / det;
+    const yx = ((v1 - v0) * dy2 - (v2 - v0) * dy1) / det;
+    const yy = ((v2 - v0) * dx1 - (v1 - v0) * dx2) / det;
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(u0, v0);
+    ctx.lineTo(u1, v1);
+    ctx.lineTo(u2, v2);
+    ctx.closePath();
+    ctx.clip();
+    ctx.transform(xx, yx, xy, yy, u0 - x0 * xx - y0 * xy, v0 - x0 * yx - y0 * yy);
+    ctx.drawImage(raster.canvas, 0, 0, raster.layer.width, raster.layer.height);
+    ctx.restore();
+  }
+
   function renderMap(surface, algorithmId, fit = false) {
     if (!surface.clientWidth || !surface.clientHeight) return;
     const p = projection(surface, fit);
-    const ratio = Math.min(devicePixelRatio || 1, 2);
+    const ratio = Math.min(devicePixelRatio || 1, fit ? 1.4 : 1.75);
     const width = Math.round(p.width * ratio);
     const height = Math.round(p.height * ratio);
     if (surface.width !== width || surface.height !== height) {
       surface.width = width;
       surface.height = height;
     }
-    const ctx = surface.getContext("2d");
-    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-    ctx.drawImage(staticLayer(surface, p, fit, ratio), 0, 0, p.width, p.height);
     const computed = state.computed;
     const result = computed?.results.find(item => item.id === algorithmId) ?? (!fit && selectedResult());
-    const px = (node) => p.pixel(computed.nodes[node].slice(1));
+    const count = result ? shownFrame(result) : 0;
+    const showTrace = fit || $("algorithm-details").open;
+    const key = basemapKey(p, fit, ratio);
+    const previous = !fit && baseLayers.get(surface);
+    const preview = Boolean(cameraInMotion && previous && previous.key !== key && previous.ratio === ratio
+      && previous.mode === state.mode && previous.width === p.width && previous.height === p.height);
+    const old = rendered.get(surface);
+    if (old?.key === key && old.preview === preview && old.result === result && old.count === count
+      && old.showTrace === showTrace && old.start === byRole.start && old.end === byRole.end) return;
+    rendered.set(surface, { key, preview, result, count, showTrace, start: byRole.start, end: byRole.end });
+    const ctx = surface.getContext("2d");
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    if (preview) {
+      ctx.fillStyle = colors.canvas;
+      ctx.fillRect(0, 0, p.width, p.height);
+      paintPreview(ctx, previous, p);
+    } else {
+      const raster = staticLayer(surface, p, fit, ratio);
+      ctx.drawImage(raster.canvas, -raster.overscan, -raster.overscan, raster.layer.width, raster.layer.height);
+    }
+    const projected = [];
+    const px = node => projected[node] ??= p.pixel(computed.nodes[node].slice(1));
     if (result) {
-      const count = shownFrame(result);
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
-      const showTrace = fit || $("algorithm-details").open;
       for (const side of showTrace ? [0, 1] : []) {
         ctx.beginPath();
         for (let i = 0; i < count; i += 1) {
@@ -526,13 +795,14 @@
         ctx.fill();
       }
       if (count >= result.trace.length && result.path.length > 1) {
-        newPath(ctx, result.path.map(n => computed.nodes[n].slice(1)), p.pixel);
+        newPath(ctx, result.path, px);
         ctx.strokeStyle = "#fffef5";
         ctx.lineWidth = fit ? 7.5 : 11;
         ctx.stroke();
         ctx.strokeStyle = colors.route;
         ctx.lineWidth = fit ? 4 : 6;
         ctx.stroke();
+        if (!fit) drawSignals(ctx, p, routeSignals(result));
       }
     }
     if (byRole.start) drawMarker(ctx, computed ? px(computed.startNode) : p.pixel(byRole.start.point), "起");
@@ -540,11 +810,27 @@
   }
 
   function draw() {
+    if (pendingDraw) return;
+    pendingDraw = requestAnimationFrame(renderFrame);
+  }
+
+  function renderFrame() {
+    pendingDraw = 0;
     if (state.view === "map") renderMap(canvas, state.algorithm);
     if (state.view === "compare") {
       for (const [id, { card, surface }] of panels) if (!card.hidden) renderMap(surface, id, true);
     }
     report();
+  }
+
+  function cameraMoved() {
+    cameraInMotion = true;
+    clearTimeout(settleTimer);
+    settleTimer = setTimeout(() => {
+      cameraInMotion = false;
+      draw();
+    }, 105);
+    draw();
   }
 
   function syncStreet(update) {
@@ -610,7 +896,7 @@
       camera.y += worldBefore[1] - worldAfter[1];
     }
     reflectMapMode();
-    draw();
+    cameraMoved();
   }
 
   function cancelFlight() {
@@ -623,8 +909,9 @@
     const mode = camera.tilt >= .20 ? "3d" : "2d";
     buttonGroup("map-mode", "map-mode", mode);
     $("atlas-street").hidden = mode !== "3d";
-    $("map-caption").textContent = state.mode === "car" ? "机动车通行以现场管理为准"
+    const caption = state.mode === "car" ? "机动车通行以现场管理为准"
       : mode === "3d" ? "拖动浏览 · 查看楼体" : "拖动平移 · 滚轮缩放";
+    if ($("map-caption").textContent !== caption) $("map-caption").textContent = caption;
   }
 
   function setMapMode(mode) {
@@ -640,7 +927,7 @@
       const eased = amount * amount * (3 - 2 * amount);
       camera.tilt = from + (to - from) * eased;
       reflectMapMode();
-      draw();
+      cameraMoved();
       tiltAnimation = amount < 1 ? requestAnimationFrame(tilt) : 0;
     }
     tiltAnimation = requestAnimationFrame(tilt);
@@ -654,7 +941,7 @@
     if (![x, y, nextX, nextY].every(Number.isFinite)) return;
     camera.x += x - nextX;
     camera.y += y - nextY;
-    draw();
+    cameraMoved();
   }
 
   function mapPick(pixel) {
@@ -828,6 +1115,8 @@
     cancelFlight();
     if (tiltAnimation) cancelAnimationFrame(tiltAnimation);
     tiltAnimation = 0;
+    clearTimeout(settleTimer);
+    cameraInMotion = false;
     state.mapMode = null;
     Object.assign(camera, { x: center[0], y: center[1], zoom: 1, tilt: 0 });
     reflectMapMode();
@@ -843,7 +1132,7 @@
     tiltAnimation = 0;
     const before = { ...camera };
     stopFlight = atlas.fly(camera, {
-      point: [camera.x, camera.y], onFrame: draw,
+      point: [camera.x, camera.y], onFrame: cameraMoved,
       onDone(point) {
         stopFlight = null;
         Object.assign(camera, before);
@@ -857,7 +1146,7 @@
     if (event.pointerType !== "mouse" || event.buttons) return;
     const point = pointFromEvent(event);
     const p = projection(canvas);
-    const signal = (data.signals ?? []).find(item => distance(p.pixel([item.x, item.y]), point) < 6);
+    const signal = [...campusSignals, ...routeSignals(selectedResult())].find(item => distance(p.pixel([item.x, item.y]), point) < 6);
     canvas.title = signal ? `${signal.name ? `${signal.name} · ` : ""}交通信号灯` : "";
   });
   canvas.addEventListener("keydown", event => {
@@ -866,7 +1155,7 @@
       event.preventDefault();
       camera.x += directions[event.key][0] * 30 / projection(canvas).scale;
       camera.y += directions[event.key][1] * 30 / projection(canvas).scale;
-      draw();
+      cameraMoved();
     }
   });
 

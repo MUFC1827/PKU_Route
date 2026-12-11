@@ -4,6 +4,7 @@
   const streetZoom = 10;
   const maxTilt = 0.98;
   const depthSortedBuildings = new WeakMap();
+  const buildingGeometry = new WeakMap();
   const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
   const mix = (from, to, weight) => from + (to - from) * weight;
   const smoothstep = (amount) => amount * amount * (3 - 2 * amount);
@@ -72,6 +73,23 @@
     }, 0);
   }
 
+  function describeBuilding(building) {
+    if (buildingGeometry.has(building)) return buildingGeometry.get(building);
+    const ring = building.ring;
+    const centerNorth = ring.reduce((sum, point) => sum + point[1], 0) / ring.length;
+    const height = clamp(Number(building.height) || 0, 0, 100);
+    const order = area(ring) >= 0 ? 1 : -1;
+    const sides = ring.map((a, side) => {
+      const next = (side + 1) % ring.length;
+      const b = ring[next];
+      return {next, middle: midpoint(a, b), nx: (b[1] - a[1]) * order, ny: (a[0] - b[0]) * order};
+    });
+    const pagoda = building.shape === "pagoda" ? pagodaProfile(building) : null;
+    const geometry = {ring, centerNorth, height, order, sides, pagoda};
+    buildingGeometry.set(building, geometry);
+    return geometry;
+  }
+
   function pagodaProfile({ring: footprint, height: rawHeight, tiers: rawTiers}) {
     const ring = footprint.slice();
     if (distance(ring[0], ring[ring.length - 1]) < 0.015) ring.pop();
@@ -102,15 +120,14 @@
     return levels;
   }
 
-  function drawPagoda(ctx, building, p) {
+  function drawPagoda(ctx, geometry, p) {
     const heightScale = Math.min(1, p.amount * 1.6);
-    const floor = building.ring.map((point) => p.pixel(point));
-    const upperBound = building.ring.map((point) => p.pixel(point, building.height * heightScale));
+    const {ring, pagoda: levels, height, order} = geometry;
+    const floor = ring.map((point) => p.pixel(point));
+    const upperBound = ring.map((point) => p.pixel(point, height * heightScale));
     if (offscreen(floor.concat(upperBound), p.width, p.height)) return;
-    const levels = pagodaProfile(building);
     const shape = levels.map((level) => level.ring.map((point) => p.pixel(point, level.height * heightScale)));
     if (offscreen(shape.flat(), p.width, p.height)) return;
-    const order = area(levels[0].ring) >= 0 ? 1 : -1;
     const colors = {
       stone: ["#8e7766", "#a38c76"], eave: ["#796450", "#927959"],
       rim: ["#665345", "#806651"], cap: ["#665345", "#8e775d"]
@@ -165,32 +182,27 @@
 
     // Painter order lets nearby façades and roofs cover the ones behind them.
     if (!depthSortedBuildings.has(buildings)) {
-      const ordered = buildings.filter(({ring}) => ring.length >= 3).map((building) => {
-        const centerNorth = building.ring.reduce((sum, point) => sum + point[1], 0) / building.ring.length;
-        return {building, centerNorth};
-      }).sort((a, b) => b.centerNorth - a.centerNorth);
+      const ordered = buildings.filter(({ring}) => ring.length >= 3).map(describeBuilding)
+        .sort((a, b) => b.centerNorth - a.centerNorth);
       depthSortedBuildings.set(buildings, ordered);
     }
     const backToFront = depthSortedBuildings.get(buildings);
     ctx.lineJoin = "round";
     ctx.lineWidth = 0.65;
     ctx.strokeStyle = colors.buildingLine;
-    for (const {building} of backToFront) {
-      if (building.shape === "pagoda") {
-        drawPagoda(ctx, building, p);
+    const heightScale = Math.min(1, p.amount * 1.6);
+    for (const geometry of backToFront) {
+      if (geometry.pagoda) {
+        drawPagoda(ctx, geometry, p);
         continue;
       }
-      const {ring} = building;
-      const height = clamp(Number(building.height) || 0, 0, 100) * Math.min(1, p.amount * 1.6);
+      const {ring, sides} = geometry;
       const floor = ring.map((point) => p.pixel(point));
-      const roof = ring.map((point) => p.pixel(point, height));
+      const roof = ring.map((point) => p.pixel(point, geometry.height * heightScale));
       if (offscreen(floor.concat(roof), p.width, p.height)) continue;
-      const order = area(ring) >= 0 ? 1 : -1;
-      for (let i = 0; i < ring.length; i++) {
-        const next = (i + 1) % ring.length;
-        const a = ring[i], b = ring[next];
-        const nx = (b[1] - a[1]) * order, ny = (a[0] - b[0]) * order;
-        if ((p.eye[0] - (a[0] + b[0]) / 2) * nx + (p.eye[1] - (a[1] + b[1]) / 2) * ny <= 0) continue;
+      for (let i = 0; i < sides.length; i++) {
+        const {next, middle, nx, ny} = sides[i];
+        if ((p.eye[0] - middle[0]) * nx + (p.eye[1] - middle[1]) * ny <= 0) continue;
         ctx.fillStyle = nx > 0 ? "#a5b2a9" : "#929f98";
         path(ctx, [floor[i], floor[next], roof[next], roof[i]]);
         ctx.fill();

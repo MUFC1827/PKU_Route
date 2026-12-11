@@ -76,7 +76,7 @@ function checkRoute(result, run, start, end, bit) {
 }
 
 test("bundled regional map has unique points of interest and preserves dorm aliases", () => {
-  assert.ok(campus.places.length >= 57);
+  assert.ok(campus.places.length >= 61);
   assert.equal(new Set(campus.places.map(item => item.id)).size, campus.places.length);
   for (const place of campus.places) {
     assert.ok(place.name.length && place.position.every(Number.isFinite));
@@ -97,6 +97,16 @@ test("bundled regional map has unique points of interest and preserves dorm alia
   assert.ok(campus.areas.some(area => area.id === "chengze" && area.ring.length > 3));
   assert.ok(campus.areas.some(area => area.id === "changchun" && area.ring.length > 3));
   assert.ok(campus.areas.some(area => area.id === "global-village" && area.ring.length > 3));
+  const dorms45 = [placeById("dorm-45"), placeById("dorm-45a"), placeById("dorm-45b")];
+  assert.deepEqual(dorms45.map(place => place.source), ["way/272303341", "way/272303337", "way/272303338"]);
+  assert.equal(new Set(dorms45.map(place => place.position.join(","))).size, 3);
+  for (const [suffix, character] of [["a", "甲"], ["b", "乙"]]) {
+    const place = placeById(`dorm-45${suffix}`);
+    assert.equal(place.name, `燕园45${character}楼`);
+    assert.ok(place.aliases.includes(`45${suffix.toUpperCase()}`));
+    assert.equal(place.campusScope, "main");
+    assert.ok(closestAnchor(place, "walk").distance <= 42);
+  }
 });
 
 test("regional signals and building calibration remain grounded in sourced coordinates", () => {
@@ -107,11 +117,42 @@ test("regional signals and building calibration remain grounded in sourced coord
   assert.ok(campus.signals.length > 100);
   assert.equal(new Set(campus.signals.map(signal => signal.id)).size, campus.signals.length);
   assert.ok(campus.signals.every(({x, y}) => x >= west && x <= east && y >= south && y <= north));
-  assert.ok(campus.trees.length > 0);
+  assert.ok(campus.signals.every(signal => typeof signal.withinCampus === "boolean"));
+  assert.ok(campus.waterHoles.some(ring => ring.length >= 4));
   const pagoda = campus.buildings.find(building => building.name === "博雅塔");
   assert.equal(pagoda.height, 37);
   assert.equal(pagoda.tiers, 13);
   assert.equal(pagoda.heightBasis, "pku-heritage");
+});
+
+test("detached PKU teaching parcels remain campus areas and cross-campus routing keeps public edges", () => {
+  const nsd = campus.areas.find(area => area.id === "nsd");
+  assert.equal(nsd?.scope, "pku-site");
+  assert.equal(nsd.geometrySource, "relation/17308239");
+  assert.equal(placeById("nsd").campusScope, "pku-site");
+  assert.equal(placeById("langrun").campusScope, "main");
+  for (const id of ["chengze", "physics", "chemistry", "engineering-east"]) {
+    assert.ok(campus.areas.some(area => area.id === id && area.scope === "pku-site"), `${id} must be marked as a PKU parcel`);
+  }
+  const display = new Set(campus.mapEdges);
+  assert.equal(display.size, campus.mapEdges.length);
+  assert.ok(display.size > 1000 && display.size < campus.edges.length);
+  const context = new Set(campus.contextEdges);
+  assert.equal(context.size, campus.contextEdges.length);
+  assert.ok(context.size > 30 && context.size < display.size / 4);
+  for (const edge of context) {
+    assert.ok(campus.edges[edge][6], "a public connector must have an OSM street name");
+    assert.ok(!display.has(edge), "public road context must stay separate from campus edges");
+  }
+  for (const street of ["颐和园路", "中关村北大街", "成府路"]) {
+    assert.ok(campus.contextEdges.some(index => campus.edges[index][6] === street), street);
+  }
+  const start = closestAnchor(placeById("nsd"), "walk");
+  const end = closestAnchor(placeById("teaching-2"), "walk");
+  const { results: [route] } = compute(campus, { start, end, mode: "walk", algorithms: ["astar"] });
+  assert.ok(Number.isFinite(route.distance));
+  assert.ok(route.edgePath.some(edge => display.has(edge)), "route must use roads inside the campus");
+  assert.ok(route.edgePath.some(edge => !display.has(edge)), "route may use public connector streets");
 });
 
 test("campus footpaths are selectable for pedestrians and excluded from cycling and driving", () => {

@@ -1,6 +1,6 @@
 # 燕园寻路实验室 · YanyuanRouteLab
 
-面向第一次在北京大学燕园校区和周边园区找路的同学。选择起终点、出行模式和优化目标，查看路线和六种算法各自的搜索过程。地图覆盖燕园主校区及中关新园、承泽园、畅春园、蔚秀园、燕东园等近邻区域。
+面向第一次在北京大学燕园校区和周边园区找路的同学。选择起终点、出行模式和优化目标，查看路线和六种算法各自的搜索过程。燕园主校区使用朱红实线和浅粉底色，北大独立园区使用琥珀色虚线和浅米底色。底图保留校区附近的主要公共连接道路，以淡灰线绘制。跨园区路线仍可使用完整路网，选中路线会显示经过的校外路段。
 
 [打开燕园寻路实验室](https://mufc1827.github.io/PKU_Route/)
 
@@ -39,7 +39,7 @@
 
 ## 验证与复现
 
-在项目根目录运行两组路由测试。区域版本在 Node.js 24.19.0 通过 26 项测试。浏览器演示与命令行测试可以独立打开。
+在项目根目录运行两组路由测试。区域版本在 Node.js 24.19.0 通过 27 项测试。浏览器演示与命令行测试可以独立打开。
 
 ```text
 node --test tests/routing.test.cjs tests/campus.test.cjs
@@ -53,7 +53,9 @@ node tests/benchmark.cjs
 
 ## 数据来源与精度
 
-- 建筑轮廓、路网和地物来自 2026-12-11 的 OpenStreetMap 区域快照，包含 5,913 个路网节点、6,746 个道路分段、1,249 个楼体轮廓、57 个可查地点和 124 个标注的交通信号节点。同一交叉口可能包含多个信号节点。署名为 © OpenStreetMap contributors，衍生路网数据遵循 ODbL。 [燕园边界](https://www.openstreetmap.org/way/1330709889) · [OpenStreetMap 许可与署名](https://www.openstreetmap.org/copyright) · [信号节点定义](https://wiki.openstreetmap.org/wiki/Tag:highway%3Dtraffic_signals)
+- 建筑轮廓、路网和地物来自 2026-12-11 的 OpenStreetMap 区域快照，完整路径图含 5,913 个路网节点、6,746 个道路分段。默认底图按 14 个北大地块轮廓裁切，绘制其中 2,419 个道路分段和 399 个楼体轮廓。共有 61 个可查地点。路网保留 124 个已标注的交通信号节点，默认显示校内节点，路线使用的校外信号节点随路线出现。署名为 © OpenStreetMap contributors，衍生路网数据遵循 ODbL。 [燕园边界](https://www.openstreetmap.org/way/1330709889) · [OpenStreetMap 许可与署名](https://www.openstreetmap.org/copyright) · [信号节点定义](https://wiki.openstreetmap.org/wiki/Tag:highway%3Dtraffic_signals)
+- 燕园主校区围界与北大独立园区使用不同样式。国家发展研究院的现行导航点是西侧的**承泽园院区**，朗润园则落在燕园主校区围界内。物理学院、化学院、燕东新园工学院等相应教学用地按独立地块绘制。校方资料用于核对地块归属和名称，边界形状取自对照后的 OSM 轮廓。 [北大海淀本部用地规划](https://zys.pku.edu.cn/web_zys/htmlsub/h30.html) · [国发院承泽园与朗润园说明](https://nsd.pku.edu.cn/czy/czyjctj/515984.htm) · [燕东新园官方说明](https://zwb.pku.edu.cn/zwdt/xwdt/50120zwb377789.htm)
+- 45 楼、45 甲楼和 45 乙楼为独立建筑及搜索目标。两栋带甲乙后缀的楼使用各自的 OSM 轮廓；端点接到附近可通行道路。 [北大学生公寓楼栋资料](https://dorm.pku.edu.cn/guide/xsgy_fw/ggylpmt/index2.htm) · [45甲楼轮廓](https://www.openstreetmap.org/way/272303337) · [45乙楼轮廓](https://www.openstreetmap.org/way/272303338)
 - 校方资料用于核对正式命名、园区相对位置和通行规则。按现有西门步行出入口与校方说明，把连接该处的三个已绘制连接段加入步行图。王选所的标点为根据所方示意图核对的道路附近参考点。现场门禁、施工和活动管制以校方公告为准。 [北大燕园导览](https://www.pku.edu.cn/visit.html#p2) · [西门通行资料](https://news.pku.edu.cn/mtbdnew/284-199411.htm) · [王选所交通示意](https://wict.pku.edu.cn/gywm/lxwm1/index.htm) · [北大保卫部校园交通](https://bwb.pku.edu.cn/ywbl/xyjt/)
 - 步行使用标注可通行的步道、小径、台阶和普通道路。骑行使用普通道路及专用骑行道，驾车使用允许机动车通行的道路。三维楼体按同一份 OSM 轮廓生成，分别采用已标注高度、楼层估算及示意高度。博雅塔沿校方记载的 **37 米、十三层**建模。街道植物与楼体表面属于示意渲染。 [博雅塔校方档案](https://fdcb.pku.edu.cn/yyww/wwxx/0322a24e16a748928a26e260ff721b76.htm)
 - 界面主色参考北大标识管理办公室公布的北大红，选用降低饱和度的朱红。 [北大标准色](https://vim.pku.edu.cn/cjwt/index.htm)

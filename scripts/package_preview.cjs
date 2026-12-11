@@ -3,7 +3,7 @@ const path = require("node:path");
 
 const dist = path.resolve(__dirname, "../dist");
 const target = path.resolve(process.argv[2] || "YanyuanRouteLab.html");
-const read = file => fs.readFileSync(path.join(dist, file), "utf8");
+const read = file => fs.readFileSync(path.join(dist, file), "utf8").replace(/\r\n/g, "\n");
 const html = read("index.html");
 const scriptFiles = [];
 const inlined = html

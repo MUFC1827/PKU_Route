@@ -3,6 +3,8 @@
 
   const cameraHeight = 1.68;
   const defaultPitch = -0.09;
+  const regionSize = 144;
+  const visibleDistance = 680;
   const sky = [0.75, 0.85, 0.89];
   const colors = {
     outside: [0.70, 0.74, 0.70],
@@ -249,34 +251,84 @@
     }
   }
 
-  function buildScene(data) {
-    const mesh = [];
+  function packScene(ground, regionMeshes) {
+    const terrainCount = ground.length / 6;
+    const floatCount = regionMeshes.reduce((sum, mesh) => sum + mesh.length, ground.length);
+    const vertices = new Float32Array(floatCount);
+    vertices.set(ground);
+    let cursor = ground.length;
+    const regions = [];
+    for (const mesh of regionMeshes) {
+      if (!mesh.length) continue;
+      let minX = Infinity, minY = Infinity, minZ = Infinity;
+      let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+      for (let i = 0; i < mesh.length; i += 6) {
+        minX = Math.min(minX, mesh[i]);
+        maxX = Math.max(maxX, mesh[i]);
+        minY = Math.min(minY, mesh[i + 1]);
+        maxY = Math.max(maxY, mesh[i + 1]);
+        minZ = Math.min(minZ, mesh[i + 2]);
+        maxZ = Math.max(maxZ, mesh[i + 2]);
+      }
+      regions.push({
+        first: cursor / 6, count: mesh.length / 6,
+        x: (minX + maxX) / 2, y: (minY + maxY) / 2, z: (minZ + maxZ) / 2,
+        radius: Math.hypot(maxX - minX, maxY - minY, maxZ - minZ) / 2
+      });
+      vertices.set(mesh, cursor);
+      cursor += mesh.length;
+    }
+    return {vertices, terrainCount, regions};
+  }
+
+  function buildScene(data, facades) {
+    const ground = [];
+    const regionMeshes = new Map();
+    function regionFor(x, y) {
+      const column = Math.floor(x / regionSize);
+      const row = Math.floor(y / regionSize);
+      const key = column + "," + row;
+      if (!regionMeshes.has(key)) regionMeshes.set(key, {column, row, mesh: []});
+      return regionMeshes.get(key).mesh;
+    }
     const nodes = nodeCoordinates(data.nodes || []);
     const boundary = cleanedRing(data.boundary);
     const reference = boundary[0] || nodes.values().next().value || [0, 0];
     const [x, y] = reference;
     const extent = 6500;
-    polygon(mesh, [
+    polygon(ground, [
       [x - extent, y - extent], [x + extent, y - extent],
       [x + extent, y + extent], [x - extent, y + extent]
     ], -0.11, colors.outside);
-    polygon(mesh, cleanedRing(data.coverage), -0.091, colors.town);
-    polygon(mesh, boundary, -0.073, colors.campus);
+    const hasDisplayFilter = Array.isArray(data.mapEdges);
+    if (!hasDisplayFilter) polygon(ground, cleanedRing(data.coverage), -0.091, colors.town);
+    polygon(ground, boundary, -0.073, colors.campus);
+    if (hasDisplayFilter) {
+      for (const area of data.areas || []) {
+        if (area.id !== "main-campus") polygon(ground, cleanedRing(area.ring), -0.073, colors.campus);
+      }
+    }
     for (const park of data.parks || []) {
-      polygon(mesh, cleanedRing(park.ring || park), -0.053, colors.park);
+      polygon(ground, cleanedRing(park.ring || park), -0.053, colors.park);
     }
     const water = (data.water || []).map((feature) => cleanedRing(feature.ring || feature));
     for (const ring of water) {
-      polygon(mesh, ring, -0.034, colors.water);
+      polygon(ground, ring, -0.034, colors.water);
+    }
+    for (const island of data.waterHoles || []) {
+      polygon(ground, cleanedRing(island.ring || island), -0.027, colors.campus);
     }
 
     const junctions = new Map();
     const wideRoads = new Set(["service", "residential", "unclassified", "living_street"]);
     const mainRoads = new Set(["motorway", "trunk", "primary", "secondary", "tertiary"]);
-    for (const [aId, bId, , , , highway] of data.edges || []) {
+    const edges = data.edges || [];
+    const displayedEdges = hasDisplayFilter ? data.mapEdges.map((index) => edges[index]).filter(Boolean) : edges;
+    for (const [aId, bId, , , , highway] of displayedEdges) {
       const a = nodes.get(aId);
       const b = nodes.get(bId);
       if (!a || !b) continue;
+      const mesh = regionFor((a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
       const major = mainRoads.has((highway || "").replace(/_link$/, ""));
       const street = major || wideRoads.has(highway);
       const bike = highway === "cycleway";
@@ -295,18 +347,22 @@
     }
     for (const [id, junction] of junctions) {
       const point = nodes.get(id);
+      const mesh = regionFor(point[0], point[1]);
       polygon(mesh, circle(point, junction.width / 2 + 0.19, 6), junction.elevation - 0.004, junction.border);
       polygon(mesh, circle(point, junction.width / 2, 6), junction.elevation, junction.surface);
     }
-    const buildings = data.buildings || [];
-    buildings.forEach((building, index) => buildingMesh(mesh, building, index));
+    for (const {building, index, center} of facades) {
+      buildingMesh(regionFor(center[0], center[1]), building, index);
+    }
     (data.trees || []).forEach(({x, y, height}, index) => {
       if (!Number.isFinite(x) || !Number.isFinite(y)) return;
       const scale = Number.isFinite(height) && height > 0
         ? clamp(height / 6.3, 0.35, 4) : 0.84 + (index % 7) * 0.045;
-      treeMesh(mesh, [x, y], scale, index);
+      treeMesh(regionFor(x, y), [x, y], scale, index);
     });
-    return mesh;
+    // Pack adjacent tiles contiguously so rows of visible tiles need fewer draw calls.
+    const ordered = Array.from(regionMeshes.values()).sort((a, b) => a.row - b.row || a.column - b.column);
+    return packScene(ground, ordered.map(({mesh}) => mesh));
   }
 
   function buildRoute(points) {
@@ -373,7 +429,7 @@
 
       void main() {
         float mist = smoothstep(35.0, 615.0, vDepth);
-        gl_FragColor = vec4(mix(vColor, uSky, mist * 0.94), 1.0);
+        gl_FragColor = vec4(mix(vColor, uSky, mist), 1.0);
       }
     `);
     const program = gl.createProgram();
@@ -430,15 +486,14 @@
     const sceneBuffer = gl.createBuffer();
     const windowBuffer = gl.createBuffer();
     const routeBuffer = gl.createBuffer();
-    const vertices = new Float32Array(buildScene(data));
-    gl.bindBuffer(gl.ARRAY_BUFFER, sceneBuffer);
-    gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
-    const sceneCount = vertices.length / 6;
     const facades = (data.buildings || []).map((building, index) => {
       const ring = building.ring;
       const center = ring.reduce(([x, y], [a, b]) => [x + a / ring.length, y + b / ring.length], [0, 0]);
       return {building, index, center};
     });
+    const {vertices, terrainCount, regions} = buildScene(data, facades);
+    gl.bindBuffer(gl.ARRAY_BUFFER, sceneBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
     const positionAttribute = gl.getAttribLocation(program, "aPosition");
     const colorAttribute = gl.getAttribLocation(program, "aColor");
     const uniforms = Object.fromEntries(
@@ -448,6 +503,10 @@
     gl.clearColor(...sky, 1);
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
+    gl.useProgram(program);
+    gl.enableVertexAttribArray(positionAttribute);
+    gl.enableVertexAttribArray(colorAttribute);
+    gl.uniform3f(uniforms.uSky, ...sky);
 
     const initial = startPose(data);
     const keys = new Set();
@@ -476,12 +535,47 @@
 
     if (!canvas.hasAttribute("tabindex")) canvas.tabIndex = 0;
 
-    function drawMesh(buffer, count) {
-      if (!count) return;
+    function bindMesh(buffer) {
       gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
       gl.vertexAttribPointer(positionAttribute, 3, gl.FLOAT, false, 24, 0);
       gl.vertexAttribPointer(colorAttribute, 3, gl.FLOAT, false, 24, 12);
+    }
+
+    function drawMesh(buffer, count) {
+      if (!count) return;
+      bindMesh(buffer);
       gl.drawArrays(gl.TRIANGLES, 0, count);
+    }
+
+    function drawScene(sy, cy, sp, cp, scaleX, scaleY) {
+      bindMesh(sceneBuffer);
+      gl.drawArrays(gl.TRIANGLES, 0, terrainCount);
+      const tanX = 1 / scaleX;
+      const tanY = 1 / scaleY;
+      const marginX = Math.hypot(1, tanX);
+      const marginY = Math.hypot(1, tanY);
+      let first = 0;
+      let count = 0;
+      for (const region of regions) {
+        const dx = region.x - camera[0];
+        const dy = region.y - altitude;
+        const dz = region.z + camera[1];
+        const along = dx * sy - dz * cy;
+        const depth = along * cp + dy * sp;
+        const radius = region.radius;
+        // Each sphere encloses its actual generated mesh, including geometry
+        // crossing a region's nominal bounds. Side-plane tests are conservative.
+        if (depth + radius < 0.12 || depth - radius > visibleDistance) continue;
+        if (Math.abs(dx * cy + dz * sy) > depth * tanX + radius * marginX) continue;
+        if (Math.abs(dy * cp - along * sp) > depth * tanY + radius * marginY) continue;
+        if (first + count !== region.first) {
+          if (count) gl.drawArrays(gl.TRIANGLES, first, count);
+          first = region.first;
+          count = 0;
+        }
+        count += region.count;
+      }
+      if (count) gl.drawArrays(gl.TRIANGLES, first, count);
     }
 
     function visibleWindows() {
@@ -511,28 +605,28 @@
       const cy = Math.cos(yaw);
       const sp = Math.sin(pitch);
       const cp = Math.cos(pitch);
-      const projectionScale = 1 / Math.tan(Math.PI / 5.5);
+      const scaleY = lens / Math.tan(Math.PI / 5.5);
+      const scaleX = scaleY * canvas.height / canvas.width;
       gl.viewport(0, 0, canvas.width, canvas.height);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-      gl.useProgram(program);
-      gl.enableVertexAttribArray(positionAttribute);
-      gl.enableVertexAttribArray(colorAttribute);
       gl.uniform3f(uniforms.uCamera, camera[0], altitude, -camera[1]);
       gl.uniform3f(uniforms.uRight, cy, 0, sy);
       gl.uniform3f(uniforms.uUp, -sy * sp, cp, cy * sp);
       gl.uniform3f(uniforms.uForward, sy * cp, sp, -cy * cp);
-      gl.uniform2f(uniforms.uScale, projectionScale * lens * canvas.height / canvas.width, projectionScale * lens);
-      gl.uniform3f(uniforms.uSky, ...sky);
-      drawMesh(sceneBuffer, sceneCount);
+      gl.uniform2f(uniforms.uScale, scaleX, scaleY);
+      drawScene(sy, cy, sp, cp, scaleX, scaleY);
       drawMesh(windowBuffer, windowCount);
       drawMesh(routeBuffer, routeCount);
     }
 
     function resize() {
       if (destroyed || !canvas.clientWidth || !canvas.clientHeight) return;
-      const ratio = Math.min(2, window.devicePixelRatio || 1);
-      const width = Math.max(1, Math.round(canvas.clientWidth * ratio));
-      const height = Math.max(1, Math.round(canvas.clientHeight * ratio));
+      const widthCss = canvas.clientWidth;
+      const heightCss = canvas.clientHeight;
+      const pixelLimit = widthCss < 640 ? 640000 : 1600000;
+      const ratio = Math.min(2, window.devicePixelRatio || 1, Math.sqrt(pixelLimit / (widthCss * heightCss)));
+      const width = Math.max(1, Math.round(widthCss * ratio));
+      const height = Math.max(1, Math.round(heightCss * ratio));
       if (canvas.width !== width || canvas.height !== height) {
         canvas.width = width;
         canvas.height = height;
@@ -562,13 +656,21 @@
       return mixPoint(route[first - 1], route[first], (meters - lengths[first - 1]) / edge);
     }
 
-    function followRoute() {
+    function followRoute(elapsed = 0) {
       if (!route.length) return;
       camera = pointAt(traveled);
       following = true;
       const behind = pointAt(Math.max(0, traveled - 2.0));
       const ahead = pointAt(Math.min(total, traveled + 4.0));
-      if (distance(behind, ahead) > 0.025) routeYaw = angle(behind, ahead);
+      if (distance(behind, ahead) <= 0.025) return;
+      const desired = angle(behind, ahead);
+      if (!elapsed) {
+        routeYaw = desired;
+        return;
+      }
+      const difference = desired - routeYaw;
+      const turn = Math.atan2(Math.sin(difference), Math.cos(difference));
+      routeYaw += turn * (1 - Math.exp(-elapsed * 11));
     }
 
     function scheduleFrame() {
@@ -592,6 +694,7 @@
         - Number(keys.has("s") || keys.has("arrowdown"));
       const sideways = Number(keys.has("d")) - Number(keys.has("a"));
       const turn = Number(keys.has("arrowright")) - Number(keys.has("arrowleft"));
+      const cameraMoved = Boolean(forward || sideways || playing);
       yawOffset += turn * elapsed * 1.7;
       if (forward || sideways) {
         playing = false;
@@ -604,11 +707,11 @@
         ];
       } else if (playing) {
         traveled = Math.min(total, traveled + speed * elapsed);
-        followRoute();
+        followRoute(elapsed);
         if (traveled >= total) playing = false;
       }
       draw();
-      emit();
+      if (cameraMoved) emit();
       if (playing || keys.size || descent) scheduleFrame();
       else lastFrame = 0;
     }
@@ -684,7 +787,7 @@
       traveled = total * clamp(fraction, 0, 1);
       followRoute();
       if (traveled >= total) playing = false;
-      draw();
+      scheduleFrame();
       emit();
     }
 
@@ -696,7 +799,7 @@
       }
       yawOffset += deltaYaw;
       pitch = clamp(pitch + deltaPitch, -1.33, 1.22);
-      draw();
+      scheduleFrame();
     }
 
     function resetLook() {
@@ -751,7 +854,7 @@
     function onWheel(event) {
       event.preventDefault();
       lens = clamp(lens * Math.exp(-event.deltaY * .0014), .65, 2.8);
-      draw();
+      scheduleFrame();
     }
 
     const handlers = {
