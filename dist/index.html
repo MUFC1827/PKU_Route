@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f8f8f3">
+  <meta name="description" content="规划北京大学燕园校园路线，观察三种最短路径算法的搜索过程。">
+  <title>燕园寻路实验室</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="data.js"></script>
+  <script defer src="routing.js"></script>
+  <script defer src="street.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"><i></i></span>
+      <div>
+        <h1>燕园寻路实验室</h1>
+        <p>北京大学燕园校区</p>
+      </div>
+    </div>
+    <nav class="segmented view-switch" id="view-group" aria-label="工作区视图">
+      <button type="button" data-view="map" aria-pressed="true">校园地图</button>
+      <button type="button" data-view="compare" aria-pressed="false">算法对照</button>
+      <button type="button" data-view="street" aria-pressed="false">街景漫游</button>
+    </nav>
+  </header>
+
+  <main id="workspace" class="workspace">
+    <section id="map-panel" class="map-panel" aria-label="燕园校园地图">
+      <canvas id="map" tabindex="0" aria-label="燕园交互地图，可在路线面板选择地图取点"></canvas>
+      <p id="map-status" class="map-status" role="status"></p>
+      <div class="map-tools" aria-label="地图缩放">
+        <button type="button" id="zoom-in" aria-label="放大地图" title="放大地图">+</button>
+        <button type="button" id="zoom-out" aria-label="缩小地图" title="缩小地图">−</button>
+        <button type="button" id="zoom-fit" aria-label="显示完整校园" title="显示完整校园"><span class="fit-mark" aria-hidden="true"></span></button>
+      </div>
+      <p id="map-caption" class="map-caption">拖动平移 · 滚轮缩放</p>
+    </section>
+
+    <aside id="controls" class="route-card" aria-label="路线规划">
+      <div class="card-heading">
+        <h2>路线规划</h2>
+        <button type="button" class="icon-text" id="swap" title="交换起终点" aria-label="交换起终点"><span aria-hidden="true">⇅</span> 交换</button>
+      </div>
+      <div class="endpoint-stack">
+        <div class="endpoint endpoint-start">
+          <span class="endpoint-marker" aria-hidden="true"></span>
+          <div class="endpoint-field">
+            <label for="start-input">起点</label>
+            <input id="start-input" type="text" placeholder="如 35 楼，也可直接点地图" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="start-list">
+            <div class="suggestion-list" id="start-list" role="listbox" aria-label="起点搜索建议" hidden></div>
+          </div>
+          <button type="button" class="pick-button" id="pick-start" title="在地图选择起点" aria-label="在地图选择起点" aria-pressed="false"><span class="crosshair" aria-hidden="true"></span></button>
+        </div>
+        <div class="endpoint endpoint-end">
+          <span class="endpoint-marker" aria-hidden="true"></span>
+          <div class="endpoint-field">
+            <label for="end-input">终点</label>
+            <input id="end-input" type="text" placeholder="如 二教、图书馆" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="end-list">
+            <div class="suggestion-list" id="end-list" role="listbox" aria-label="终点搜索建议" hidden></div>
+          </div>
+          <button type="button" class="pick-button" id="pick-end" title="在地图选择终点" aria-label="在地图选择终点" aria-pressed="false"><span class="crosshair" aria-hidden="true"></span></button>
+        </div>
+      </div>
+
+      <div class="home-row">
+        <button type="button" class="text-button" id="home-star"><span aria-hidden="true">☆</span> 设为常用起点</button>
+        <span id="home-label"></span>
+        <button type="button" class="text-button" id="home-clear" aria-label="清除常用起点" hidden>清除</button>
+      </div>
+
+      <div class="input-choices">
+        <section aria-labelledby="mode-label">
+          <h3 id="mode-label">出行方式</h3>
+          <div class="segmented" id="mode-group" aria-labelledby="mode-label" role="group">
+            <button type="button" data-mode="walk" aria-pressed="true">步行</button>
+            <button type="button" data-mode="bike" aria-pressed="false">骑行</button>
+            <button type="button" data-mode="car" aria-pressed="false">驾车</button>
+          </div>
+        </section>
+        <section aria-labelledby="objective-label">
+          <h3 id="objective-label">优化目标</h3>
+          <div class="segmented" id="objective-group" aria-labelledby="objective-label" role="group">
+            <button type="button" data-objective="distance" aria-pressed="true">距离最短</button>
+            <button type="button" data-objective="time" aria-pressed="false">用时最少</button>
+          </div>
+        </section>
+      </div>
+
+      <section id="result" class="route-result" aria-label="路线结果" hidden>
+        <div class="metrics">
+          <div><p>路线距离</p><strong id="distance"></strong></div>
+          <div><p>预计用时</p><strong id="travel-time"></strong></div>
+        </div>
+        <p id="result-detail" class="result-detail"></p>
+      </section>
+
+      <section class="algorithm-controls" aria-labelledby="algorithm-label">
+        <h3 id="algorithm-label">搜索过程</h3>
+        <div id="algorithm-group" class="segmented algorithm-group" aria-labelledby="algorithm-label" role="group">
+          <button type="button" data-algorithm="dijkstra" aria-pressed="true">Dijkstra</button>
+          <button type="button" data-algorithm="astar" aria-pressed="false">A*</button>
+          <button type="button" data-algorithm="bidirectional" aria-pressed="false">双向 Dijkstra</button>
+        </div>
+        <div class="playback-row">
+          <button type="button" id="replay" class="primary-button">播放搜索</button>
+          <button type="button" id="step" class="outline-button">单步</button>
+          <input type="range" id="scrub" aria-label="搜索进度" min="0" max="0" value="0">
+        </div>
+        <p id="progress" class="progress"></p>
+      </section>
+
+      <section class="preset-section" aria-labelledby="preset-label">
+        <h3 id="preset-label">示例路线</h3>
+        <div id="presets" class="presets"></div>
+      </section>
+      <p id="message" class="message" aria-live="polite" aria-atomic="true"></p>
+    </aside>
+
+    <section id="comparison" class="feature-area comparison" aria-labelledby="comparison-title" hidden>
+      <div class="feature-heading">
+        <h2 id="comparison-title">算法对照</h2>
+        <p>在同一条查询上比较搜索范围和路线结果。</p>
+      </div>
+      <div class="comparison-grid">
+        <article class="comparison-card" aria-labelledby="dijkstra-title">
+          <div><h3 id="dijkstra-title">Dijkstra</h3><p data-stat="dijkstra"></p></div>
+          <canvas data-panel="dijkstra" aria-label="Dijkstra 的搜索地图"></canvas>
+        </article>
+        <article class="comparison-card" aria-labelledby="astar-title">
+          <div><h3 id="astar-title">A*</h3><p data-stat="astar"></p></div>
+          <canvas data-panel="astar" aria-label="A 星算法的搜索地图"></canvas>
+        </article>
+        <article class="comparison-card" aria-labelledby="bidirectional-title">
+          <div><h3 id="bidirectional-title">双向 Dijkstra</h3><p data-stat="bidirectional"></p></div>
+          <canvas data-panel="bidirectional" aria-label="双向 Dijkstra 的搜索地图"></canvas>
+        </article>
+      </div>
+    </section>
+
+    <section id="street" class="feature-area street" aria-labelledby="street-title" hidden>
+      <div class="feature-heading">
+        <h2 id="street-title">街景漫游</h2>
+        <p>拖动改变视角 · 滚轮调整视野 · 方向键或 WASD 移动</p>
+      </div>
+      <div class="street-stage">
+        <canvas id="street-canvas" tabindex="0" aria-label="燕园建筑和道路的三维示意街景"></canvas>
+      </div>
+      <div class="street-bar">
+        <button type="button" id="street-play" class="primary-button">沿路线漫游</button>
+        <input type="range" id="street-seek" aria-label="街景路线进度" min="0" max="1000" value="0">
+        <p id="street-readout" role="status"></p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="app-footer">
+    <p>路线与建筑基于离线地图快照</p>
+    <div>
+      <a href="https://www.pku.edu.cn/visit.html#p2" target="_blank" rel="noopener noreferrer">北大校园导览</a>
+      <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a>
+    </div>
+  </footer>
+</body>
+</html>
