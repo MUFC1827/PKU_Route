@@ -138,27 +138,41 @@ test("detached PKU teaching parcels remain campus areas and cross-campus routing
   assert.equal(display.size, campus.mapEdges.length);
   assert.ok(display.size > 1000 && display.size < campus.edges.length);
   assert.equal(campus.contextEdges, undefined);
-  assert.ok(campus.campusLinks.length > 3 && campus.campusLinks.length < campus.areas.length);
-  for (const link of campus.campusLinks) {
-    assert.equal(campus.areas[link.fromArea].id, link.from);
-    assert.equal(campus.areas[link.toArea].id, link.to);
-    assert.notEqual(link.fromArea, link.toArea);
-    assert.equal(link.points.length, link.edges.length + 1);
-    assert.ok(link.edges.some(index => !display.has(index)), "the link must cross a gap between parcels");
-    const coordinates = point => point.join(',');
-    for (const [i, edge] of link.edges.entries()) {
-      const [a, b, , walkForward, walkReverse] = campus.edges[edge];
-      assert.ok(walkForward & walkReverse & 1, "each band follows a bidirectionally walkable OSM edge");
-      const graphPoints = [a, b].map(node => coordinates(campus.nodes[node].slice(1))).sort();
-      assert.deepEqual(Array.from(link.points.slice(i, i + 2), coordinates).sort(), graphPoints);
-    }
-  }
   const start = closestAnchor(placeById("nsd"), "walk");
   const end = closestAnchor(placeById("teaching-2"), "walk");
   const { results: [route] } = compute(campus, { start, end, mode: "walk", algorithms: ["astar"] });
   assert.ok(Number.isFinite(route.distance));
   assert.ok(route.edgePath.some(edge => display.has(edge)), "route must use roads inside the campus");
   assert.ok(route.edgePath.some(edge => !display.has(edge)), "route may use public connector streets");
+});
+
+test("the single overview outline includes all display parcels and their illustrated gaps", () => {
+  const outline = campus.overviewBoundary;
+  assert.ok(outline.length >= 20);
+  assert.equal(outline[0].join(), outline.at(-1).join());
+  assert.equal(new Set(outline.slice(0, -1).map(point => point.join())).size, outline.length - 1);
+
+  function covers(ring, [x, y]) {
+    let inside = false;
+    for (let i = 1; i < ring.length; i += 1) {
+      const [ax, ay] = ring[i - 1];
+      const [bx, by] = ring[i];
+      if (Math.abs((x - ax) * (by - ay) - (y - ay) * (bx - ax)) < 1e-7
+        && x >= Math.min(ax, bx) && x <= Math.max(ax, bx)
+        && y >= Math.min(ay, by) && y <= Math.max(ay, by)) return true;
+      if ((ay > y) !== (by > y) && x < ax + (y - ay) * (bx - ax) / (by - ay)) inside = !inside;
+    }
+    return inside;
+  }
+
+  for (const area of campus.areas) {
+    assert.ok(area.ring.every(point => covers(outline, point)), `overview should preserve all of ${area.name}`);
+  }
+  for (const gap of [[580, -180], [-399, 370]]) {
+    assert.ok(covers(outline, gap));
+    assert.ok(campus.areas.every(area => !covers(area.ring, gap)), "an illustrated gap must remain distinct from mapped parcels");
+  }
+  assert.ok(!covers(outline, [-530, -430]), "the overview should keep the southwest indentation in the sketch");
 });
 
 test("campus sports layers preserve sourced pitch, track, basketball and volleyball footprints", () => {

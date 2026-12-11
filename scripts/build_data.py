@@ -3,7 +3,6 @@ import argparse
 import json
 import re
 from collections import Counter
-from heapq import heappop, heappush
 from math import asin, cos, hypot, radians, sin, sqrt
 from pathlib import Path
 from xml.etree import ElementTree
@@ -156,102 +155,16 @@ def building_height(properties):
     return 9, 'schematic'
 
 
-def build_campus_links(areas, nodes, edges):
-    """Find a small forest of real walkable links between nearby parcels."""
-    parents = list(range(len(areas)))
-
-    def representative(area):
-        while parents[area] != area:
-            parents[area] = parents[parents[area]]
-            area = parents[area]
-        return area
-
-    def connect(a, b):
-        a, b = representative(a), representative(b)
-        if a == b:
-            return False
-        parents[max(a, b)] = min(a, b)
-        return True
-
-    for i, first in enumerate(areas):
-        for j in range(i):
-            second = areas[j]
-            if any(contains(point, second['ring']) for point in first['ring']) or any(
-                    contains(point, first['ring']) for point in second['ring']):
-                connect(i, j)
-
-    adj = [[] for _ in nodes]
-    for i, (a, b, meters, forward, backward, *_) in enumerate(edges):
-        if forward & backward & 1:
-            adj[a].append((b, meters, i))
-            adj[b].append((a, meters, i))
-
-    bounds = []
-    for i, area in enumerate(areas):
-        xs, ys = zip(*area['ring'])
-        bounds.append((min(xs), min(ys), max(xs), max(ys), i))
-    distances = [float('inf')] * len(nodes)
-    owners = [None] * len(nodes)
-    previous = [None] * len(nodes)
-    queue = []
-    for node, (_, x, y) in enumerate(nodes):
-        if not adj[node]:
-            continue
-        for left, bottom, right, top, i in bounds:
-            if left <= x <= right and bottom <= y <= top and contains((x, y), areas[i]['ring']):
-                distances[node] = 0
-                owners[node] = i
-                heappush(queue, (0, node))
-                break
-    while queue:
-        distance_to_area, a = heappop(queue)
-        if distance_to_area != distances[a]:
-            continue
-        for b, meters, edge in adj[a]:
-            alternative = distance_to_area + meters
-            if alternative < distances[b]:
-                distances[b] = alternative
-                owners[b] = owners[a]
-                previous[b] = (a, edge)
-                heappush(queue, (alternative, b))
-
-    # A boundary edge of the walking graph's nearest-parcel partition
-    # connects two real paths, one from each parcel. Keep the cheapest
-    # such connection for each pair of currently distinct parcel groups.
-    candidates = {}
-    for index, (a, b, meters, forward, backward, *_) in enumerate(edges):
-        if not forward & backward & 1 or owners[a] is None or owners[b] is None:
-            continue
-        key = tuple(sorted((representative(owners[a]), representative(owners[b]))))
-        if key[0] == key[1]:
-            continue
-        cost = distances[a] + meters + distances[b]
-        candidate = (cost, index, a, b)
-        if key not in candidates or candidate < candidates[key]:
-            candidates[key] = candidate
-
-    def path_to_parcel(node):
-        vertices, indices = [node], []
-        while previous[node] is not None:
-            node, edge = previous[node]
-            vertices.append(node)
-            indices.append(edge)
-        return vertices, indices
-
-    links = []
-    for cost, joining_edge, a, b in sorted(candidates.values()):
-        # Extremely long detours are useful for routing, but not as a
-        # graphical link between neighboring campus parcels.
-        if cost > 450 or not connect(owners[a], owners[b]):
-            continue
-        left, left_edges = path_to_parcel(a)
-        right, right_edges = path_to_parcel(b)
-        source, target = owners[a], owners[b]
-        links.append({'from': areas[source]['id'], 'to': areas[target]['id'],
-                      'fromArea': source, 'toArea': target, 'width': 18,
-                      'points': [nodes[node][1:] for node in left[::-1] + right],
-                      'edges': left_edges[::-1] + [joining_edge] + right_edges})
-    return links
+def read_overview_boundary(areas):
+    """The overview is a display outline; campus land and routing stay in the OSM data."""
+    outline_path = Path(__file__).with_name('overview_boundary.json')
+    ring = json.loads(outline_path.read_text(encoding='utf-8'))
+    if len(ring) < 4 or ring[0] != ring[-1]:
+        raise ValueError('The overview outline must be one closed polygon.')
+    for area in areas:
+        if not all(contains(point, ring) for point in area['ring']):
+            raise ValueError(f"The overview outline omits part of {area['name']}.")
+    return ring
 
 
 SPORT_LABELS = {'track': '田径场', 'soccer': '足球场', 'basketball': '篮球场', 'volleyball': '排球场',
@@ -528,7 +441,7 @@ def build(osm_path, version):
     # Preserve city connections for routing while keeping the default
     # scenery limited to documented university parcels.
     map_edges = [index for index, edge in enumerate(graph_edges) if is_campus_segment(edge)]
-    campus_links = build_campus_links(areas, graph_nodes, graph_edges)
+    overview_boundary = read_overview_boundary(areas)
     buildings = [building for building in buildings if campus_footprint(building['ring'])]
     parks = [ring for ring in parks if campus_footprint(ring)]
     campus_water = [[project(points[node]) for node in ring] for ring in water_rings]
@@ -594,7 +507,7 @@ def build(osm_path, version):
             'attribution': '© OpenStreetMap contributors',
             'sources': {'westGate': WEST_GATE_SOURCE, 'boyaTower': BOYA_SOURCE, 'wict': WICT_SOURCE,
                         'campus': PKU_CAMPUS_MAP, 'landUse': PKU_LAND_USE, 'nsd': NSD_CAMPUS_SOURCE, 'dorms': DORM_MAP},
-            'nodes': graph_nodes, 'edges': graph_edges, 'mapEdges': map_edges, 'campusLinks': campus_links,
+            'nodes': graph_nodes, 'edges': graph_edges, 'mapEdges': map_edges, 'overviewBoundary': overview_boundary,
             'places': places, 'buildings': buildings, 'parks': parks, 'sports': sports,
             'coverage': [project(point) for point in coverage], 'areas': areas, 'signals': signals, 'trees': trees,
             'boundary': [project(point) for point in boundary],
@@ -610,7 +523,7 @@ def main():
     args = options.parse_args()
     data = build(args.osm, args.snapshot)
     args.out.write_text('/* © OpenStreetMap contributors. Data derived under ODbL 1.0. */\nwindow.YANYUAN = ' + json.dumps(data, ensure_ascii=False, separators=(',', ':')) + ';\n', encoding='utf-8', newline='\n')
-    print({field: len(data[field]) for field in ('nodes', 'edges', 'mapEdges', 'campusLinks', 'places', 'buildings', 'areas', 'sports', 'signals', 'trees')})
+    print({field: len(data[field]) for field in ('nodes', 'edges', 'mapEdges', 'overviewBoundary', 'places', 'buildings', 'areas', 'sports', 'signals', 'trees')})
     print('road segments by mode:', {mode: sum(bool((edge[3] | edge[4]) & bit) for edge in data['edges'])
                                             for mode, bit in [('walk', 1), ('bike', 2), ('car', 4)]})
     print('searched places:', dict(Counter(place['kind'] for place in data['places'])))

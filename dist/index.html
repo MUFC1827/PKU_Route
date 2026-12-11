@@ -35,13 +35,12 @@
       <canvas id="map" tabindex="0" aria-label="燕园交互地图，可在路线面板选择地图取点"></canvas>
       <p id="map-status" class="map-status" role="status"></p>
       <div class="map-legend" aria-label="地图图例">
-        <span title="燕园主校区范围"><i class="legend-campus" aria-hidden="true"></i>燕园主校区</span>
-        <span title="北大独立园区，包括国发院承泽园院区"><i class="legend-parcel" aria-hidden="true"></i>北大独立园区</span>
-        <span title="沿实际可通行路线绘制的示意连接带，不代表校区产权范围"><i class="legend-campus-link" aria-hidden="true"></i>园区连接带（示意）</span>
+        <span id="scope-legend" title="校区与周边的地图示意范围"><i class="legend-campus" aria-hidden="true"></i><span id="scope-legend-label">北京大学总览（示意）</span></span>
         <span><i class="legend-route" aria-hidden="true"></i>路线</span>
         <span title="步行模式可在允许通行的小路上选点"><i class="legend-footpath" aria-hidden="true"></i>步行小径</span>
         <span><i class="legend-signal" aria-hidden="true"></i>交通信号灯</span>
       </div>
+      <button type="button" class="scope-toggle" id="scope-toggle" aria-pressed="false" title="切换至燕园校区">北京大学</button>
       <div class="map-tools" aria-label="地图缩放">
         <button type="button" id="zoom-in" aria-label="放大地图" title="放大地图">+</button>
         <button type="button" id="zoom-out" aria-label="缩小地图" title="缩小地图">−</button>

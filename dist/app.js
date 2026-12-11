@@ -17,7 +17,7 @@
   };
   const smallPaths = new Set(["footway", "path", "steps", "pedestrian"]);
   const colors = {
-    canvas: "#efeeeb", campus: "#f1dcdf", boundary: "#88394b", annexBorder: "#9e6672", grid: "#e6e3dd",
+    canvas: "#efeeeb", campus: "#f1dcdf", boundary: "#88394b", grid: "#e6e3dd",
     tree: "#dce9ce", water: "#a8d0dd", waterEdge: "#8bbcc8", building: "#c9d1c9",
     buildingLine: "#b9c5ba", road: "#fffef8", roadRim: "#cbd6c7", trail: "#99aa92",
     forward: "#387c9d", reverse: "#b07b46", route: "#943c4a", ink: "#344240"
@@ -41,34 +41,27 @@
     a, b, access: forward | backward, small: smallPaths.has(kind), box: boundsOf([nodePoints[a], nodePoints[b]])
   }));
   const zones = (data.areas?.length ? data.areas : [{ id: "main-campus", ring: data.boundary }])
-    .map((item, index) => ({ ...item, index }))
     .filter(item => item.ring?.length > 2)
     .map(item => ({ ...item, ring: consistentRing(item.ring), box: boundsOf(item.ring) }));
-  const campusLinks = (data.campusLinks ?? []).filter(link => link.points?.length > 1).map(link => {
-    const { points, width } = link;
-    const radius = Number.isFinite(width) && width > 0 ? width / 2 : 9;
-    const ends = zones.filter(area => (Number.isInteger(link.fromArea) ? area.index === link.fromArea : area.id === link.from)
-      || (Number.isInteger(link.toArea) ? area.index === link.toArea : area.id === link.to));
-    const [west, south, east, north] = boundsOf(points);
-    return {
-      rings: corridorRings(points, radius), openings: corridorOpenings(points, radius, ends),
-      box: [west - radius, south - radius, east + radius, north + radius]
-    };
-  });
-  const bounds = boundsOf(zones.flatMap(zone => zone.ring));
+  const mainZone = zones.find(area => area.id === "main-campus" || area.scope === "main") ?? zones[0];
+  const overviewRing = data.overviewBoundary?.length > 2 ? data.overviewBoundary : mainZone.ring;
+  const mapScopes = {
+    overview: mapScope(overviewRing, zones),
+    main: mapScope(mainZone.ring, [mainZone])
+  };
   const parks = (data.parks ?? []).map(ring => ({ ring, box: boundsOf(ring) }));
   const lakes = data.water.map(ring => ({ ring, box: boundsOf(ring) }));
   const waterHoles = (data.waterHoles ?? []).map(item => item.ring ?? item).map(ring => ({ ring, box: boundsOf(ring) }));
   const structures = data.buildings.map(building => ({ building, box: boundsOf(building.ring) }));
   const sports = (data.sports ?? data.venues ?? []).map(venue => ({ venue, box: boundsOf(venue.ring) }));
   const lakeLabel = data.water[0]?.reduce(([x, y], [a, b], _, ring) => [x + a / ring.length, y + b / ring.length], [0, 0]);
-  const campusLabels = data.places.filter(place => withinCampus(place.position));
+  const campusLabels = data.places.filter(place => place.campusScope === "main-gate" || withinCampus(place.position));
   const campusSignals = (data.signals ?? []).filter(signal => signal.withinCampus ?? withinCampus([signal.x, signal.y]));
   const outsideSignalByNode = new Map((data.signals ?? []).filter(signal => signal.withinCampus === false)
     .map(signal => [String(signal.id), signal]));
   const routeSignalCache = new WeakMap();
-  const center = [(bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2];
-  const camera = { x: center[0], y: center[1], zoom: 1, tilt: 0 };
+  const [initialX, initialY] = mapScopes.overview.center;
+  const camera = { x: initialX, y: initialY, zoom: 1, tilt: 0 };
   const panels = new Map();
   const fragment = document.createDocumentFragment();
   for (const [id, spec] of Object.entries(algorithms)) {
@@ -93,10 +86,9 @@
   const baseLayers = new WeakMap();
   const fitBasemaps = new Map();
   const rendered = new WeakMap();
-  const outlineCanvas = document.createElement("canvas");
   const state = {
     mode: "walk", objective: "distance", algorithm: "astar", picking: "start", view: "map", filter: "all",
-    computed: null, frame: 0, animation: 0, playSpeed: 1, home: null, street: null, mapMode: null
+    computed: null, frame: 0, animation: 0, playSpeed: 1, home: null, street: null, mapMode: null, scope: "overview"
   };
   let tiltAnimation = 0;
   let stopFlight = null;
@@ -121,53 +113,10 @@
     return a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
   }
 
-  function corridorRings(points, radius) {
-    const rings = [];
-    for (let i = 1; i < points.length; i += 1) {
-      const [ax, ay] = points[i - 1], [bx, by] = points[i];
-      const dx = bx - ax, dy = by - ay;
-      const length = Math.hypot(dx, dy);
-      if (!length) continue;
-      const nx = -dy / length * radius, ny = dx / length * radius;
-      rings.push([[ax + nx, ay + ny], [ax - nx, ay - ny], [bx - nx, by - ny], [bx + nx, by + ny]]);
-    }
-    // Round caps and joints overlap the segment strips without holes in tight bends.
-    for (const point of points) rings.push(roundRing(point, radius));
-    return rings;
-  }
-
-  function roundRing([x, y], radius) {
-    return Array.from({ length: 12 }, (_, i) => {
-      const angle = Math.PI * 2 * i / 12;
-      return [x + radius * Math.cos(angle), y + radius * Math.sin(angle)];
-    });
-  }
-
-  function corridorOpenings(points, radius, ends) {
-    const rings = [];
-    for (let i = 1; i < points.length; i += 1) {
-      const [ax, ay] = points[i - 1], [bx, by] = points[i];
-      const dx = bx - ax, dy = by - ay;
-      const travel = Math.hypot(dx, dy);
-      if (!travel) continue;
-      const box = boundsOf([points[i - 1], points[i]]);
-      for (const { ring, box: areaBounds } of ends) {
-        if (!overlaps(box, areaBounds)) continue;
-        for (let j = 0; j < ring.length; j += 1) {
-          const [cx, cy] = ring[j], [ex, ey] = ring[(j + 1) % ring.length];
-          const sx = ex - cx, sy = ey - cy;
-          const det = dx * sy - dy * sx;
-          if (Math.abs(det) < 1e-7) continue;
-          const qx = cx - ax, qy = cy - ay;
-          const t = (qx * sy - qy * sx) / det;
-          const u = (qx * dy - qy * dx) / det;
-          if (t < -1e-7 || t > 1 + 1e-7 || u < 0 || u > 1) continue;
-          const angle = Math.abs(det) / (travel * Math.hypot(sx, sy));
-          rings.push(roundRing([ax + t * dx, ay + t * dy], radius * 1.3 / Math.max(.28, angle)));
-        }
-      }
-    }
-    return rings;
+  function mapScope(ring, areas) {
+    const box = boundsOf(ring);
+    const [west, south, east, north] = box;
+    return { ring, box, areas, center: [(west + east) / 2, (south + north) / 2] };
   }
 
   function consistentRing(ring) {
@@ -180,17 +129,28 @@
     return twiceArea < 0 ? ring.slice().reverse() : ring;
   }
 
-  function withinCampus([x, y]) {
-    return zones.some(({ ring, box }) => {
-      if (x < box[0] || x > box[2] || y < box[1] || y > box[3]) return false;
-      let inside = false;
-      for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-        const [a, b] = ring[i];
-        const [c, d] = ring[j];
-        if ((b > y) !== (d > y) && x < (c - a) * (y - b) / (d - b) + a) inside = !inside;
-      }
-      return inside;
-    });
+  function withinArea([x, y], { ring, box }) {
+    if (x < box[0] || x > box[2] || y < box[1] || y > box[3]) return false;
+    let inside = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [a, b] = ring[i], [c, d] = ring[j];
+      if (Math.abs((x - a) * (d - b) - (y - b) * (c - a)) < 1e-5
+        && x >= Math.min(a, c) && x <= Math.max(a, c) && y >= Math.min(b, d) && y <= Math.max(b, d)) return true;
+      if ((b > y) !== (d > y) && x < (c - a) * (y - b) / (d - b) + a) inside = !inside;
+    }
+    return inside;
+  }
+
+  function withinCampus(point) {
+    return zones.some(area => withinArea(point, area));
+  }
+
+  function placeInScope(place) {
+    return state.scope === "overview" || place.campusScope === "main-gate" || withinArea(place.position, mainZone);
+  }
+
+  function endpointInScope(endpoint) {
+    return state.scope === "overview" || (endpoint.place ? placeInScope(endpoint.place) : withinArea(endpoint.point, mainZone));
   }
 
   function viewportFor(p) {
@@ -198,6 +158,7 @@
     const box = [-margin, -margin, p.width + margin, p.height + margin];
     const [w, s] = p.world([box[0], box[3]]);
     const [e, n] = p.world([box[2], box[1]]);
+    const bounds = mapScopes[state.scope].box;
     return {
       screen: box,
       world: p.tilt ? null : [Math.max(w, bounds[0] - 100), Math.max(s, bounds[1] - 100),
@@ -230,10 +191,12 @@
   }
 
   function renderHome() {
+    const canUseHome = state.home && placeInScope(state.home);
     $("home-label").textContent = state.home ? `常用起点 · ${state.home.name}` : "常用起点";
     $("home-clear").hidden = !state.home;
     $("home-star").textContent = state.home ? "使用常用起点" : "记住起点";
-    $("home-star").disabled = !state.home && !byRole.start?.place;
+    $("home-star").disabled = state.home ? !canUseHome : !byRole.start?.place;
+    $("home-star").title = state.home && !canUseHome ? "切回北京大学总览使用常用起点" : "";
   }
 
   function say(message, important = false) {
@@ -269,8 +232,8 @@
 
   function matches(value) {
     const needle = normalized(value);
-    if (!needle) return featured.map(id => placeById.get(id)).filter(Boolean);
-    return data.places.map(place => {
+    if (!needle) return featured.map(id => placeById.get(id)).filter(place => place && placeInScope(place));
+    return data.places.filter(placeInScope).map(place => {
       const labels = [place.name, ...place.aliases].map(normalized);
       const rating = labels.some(label => label === needle) ? 3 : labels.some(label => label.startsWith(needle)) ? 2
         : labels.some(label => label.includes(needle)) ? 1 : 0;
@@ -324,6 +287,7 @@
   }
 
   function choosePlace(role, place, options) {
+    if (!placeInScope(place)) return;
     select(role, { place, point: place.position, label: place.name }, options);
   }
 
@@ -443,7 +407,7 @@
       lastReport = null;
       return;
     }
-    const progressKey = `${state.view}:${state.filter}:${state.frame}:${Boolean(state.animation)}:${$("algorithm-details").open}`;
+    const progressKey = `${state.view}:${state.scope}:${state.filter}:${state.frame}:${Boolean(state.animation)}:${$("algorithm-details").open}`;
     if (lastReport?.result === result && lastReport.progressKey === progressKey) return;
     lastReport = { result, progressKey };
     const pendingRoute = state.view === "map" && shownFrame(result) < result.trace.length;
@@ -479,6 +443,7 @@
   }
 
   function projection(surface, fit = false) {
+    const { box: bounds, center } = mapScopes[state.scope];
     return atlas.projection(surface, { bounds, center, camera, fit });
   }
 
@@ -506,7 +471,7 @@
     const ctx = background.getContext("2d");
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     paintBasemap(ctx, layer, fit);
-    const raster = { key, canvas: background, layer, overscan, width: p.width, height: p.height, ratio, mode: state.mode };
+    const raster = { key, canvas: background, layer, overscan, width: p.width, height: p.height, ratio, mode: state.mode, scope: state.scope };
     if (fit) {
       if (fitBasemaps.size >= 8) fitBasemaps.clear();
       fitBasemaps.set(key, raster);
@@ -515,7 +480,7 @@
   }
 
   function basemapKey(p, fit, ratio, overscan) {
-    return `${p.width}:${p.height}:${ratio}:${overscan}:${fit ? "fit" : [camera.x, camera.y, camera.zoom, p.tilt].join(":")}:${state.mode}`;
+    return `${state.scope}:${p.width}:${p.height}:${ratio}:${overscan}:${fit ? "fit" : [camera.x, camera.y, camera.zoom, p.tilt].join(":")}:${state.mode}`;
   }
 
   function expandedProjection(p, padding) {
@@ -531,29 +496,23 @@
 
   function paintBasemap(ctx, p, fit) {
     const view = viewportFor(p);
+    const scope = mapScopes[state.scope];
     ctx.fillStyle = colors.canvas;
     ctx.fillRect(0, 0, p.width, p.height);
     ctx.strokeStyle = colors.grid;
     ctx.lineWidth = .7;
     ctx.beginPath();
-    const gridOrigin = p.tilt ? [0, 0] : p.pixel(center);
+    const gridOrigin = p.tilt ? [0, 0] : p.pixel(scope.center);
     for (let x = positiveRemainder(gridOrigin[0], 32); x < p.width; x += 32) { ctx.moveTo(x, 0); ctx.lineTo(x, p.height); }
     for (let y = positiveRemainder(gridOrigin[1], 32); y < p.height; y += 32) { ctx.moveTo(0, y); ctx.lineTo(p.width, y); }
     ctx.stroke();
-    const areas = zones.filter(area => visible(area.box, p, view));
-    const links = campusLinks.filter(link => visible(link.box, p, view));
-    const band = new Path2D();
-    const gates = new Path2D();
-    for (const { rings, openings } of links) {
-      for (const ring of rings) appendRing(band, ring, p);
-      for (const ring of openings) appendRing(gates, ring, p);
-    }
+    const outline = new Path2D();
+    appendRing(outline, scope.ring, p);
     ctx.fillStyle = colors.campus;
-    ctx.fill(band);
-    if (!areas.length) return;
+    ctx.fill(outline);
+    const areas = scope.areas.filter(area => visible(area.box, p, view));
     const campusClip = new Path2D();
     for (const area of areas) appendRing(campusClip, area.ring, p);
-    ctx.fill(campusClip);
     ctx.save();
     ctx.clip(campusClip);
     for (const { ring, box } of parks) {
@@ -582,57 +541,17 @@
     else drawFlatBuildings(ctx, buildings, p);
     if (!fit) drawSignals(ctx, p, campusSignals);
     ctx.restore();
-    drawZoneOutlines(ctx, p, fit, areas, links.length ? { band, gates } : null);
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = "#fffaf2";
+    ctx.lineWidth = fit ? 2.6 : 4.4;
+    ctx.stroke(outline);
+    ctx.strokeStyle = colors.boundary;
+    ctx.lineWidth = fit ? 1.1 : 2.35;
+    ctx.stroke(outline);
   }
 
   function positiveRemainder(value, divisor) {
     return (value % divisor + divisor) % divisor;
-  }
-
-  function drawZoneOutlines(ctx, p, fit, areas, openings) {
-    if (!openings) {
-      strokeAreas(ctx, p, fit, areas);
-      return;
-    }
-    const { width, height } = ctx.canvas;
-    if (outlineCanvas.width !== width || outlineCanvas.height !== height) {
-      outlineCanvas.width = width;
-      outlineCanvas.height = height;
-    }
-    const layer = outlineCanvas.getContext("2d");
-    layer.resetTransform();
-    layer.clearRect(0, 0, width, height);
-    layer.setTransform(ctx.getTransform());
-    layer.lineCap = "round";
-    layer.lineJoin = "round";
-    strokeAreas(layer, p, fit, areas);
-    // Only erase the official stroke where a qualifying connection leaves or enters its parcel.
-    layer.save();
-    layer.clip(openings.band);
-    layer.globalCompositeOperation = "destination-out";
-    layer.fill(openings.gates);
-    layer.restore();
-    ctx.drawImage(outlineCanvas, 0, 0, p.width, p.height);
-  }
-
-  function strokeAreas(ctx, p, fit, areas) {
-    for (const area of areas) {
-      const main = isMainZone(area);
-      const path = new Path2D();
-      appendRing(path, area.ring, p);
-      if (!main) ctx.setLineDash(fit ? [3, 2] : [6, 4]);
-      ctx.strokeStyle = "#fffaf2";
-      ctx.lineWidth = fit ? 2.6 : main ? 4.4 : 3.5;
-      ctx.stroke(path);
-      ctx.strokeStyle = main ? colors.boundary : colors.annexBorder;
-      ctx.lineWidth = fit ? 1.1 : main ? 2.35 : 1.65;
-      ctx.stroke(path);
-      ctx.setLineDash([]);
-    }
-  }
-
-  function isMainZone(area) {
-    return area.scope === "main" || area.id === "main-campus";
   }
 
   function drawRoads(ctx, p, view) {
@@ -707,29 +626,36 @@
     const names = new Set(fit ? ["tower", "library", "gate-west", "global-village", "changchun"]
       : ["tower", "gate-west", "gate-east", "gate-south", "gate-east-small", "jingyuan", "science", "library", "teaching-2", "hall", "gym", "jiayuan", "dorm-35", "newsun",
         "global-village", "wict", "chengze", "changchun", "weixiu", "yandong", "changchun-new", "zhongguanyuan-north", "zhongguanyuan-south", "nsd"]);
-    const dorms = p.scale > 1.6 && !fit ? [placeById.get("dorm-45a"), placeById.get("dorm-45b"), placeById.get("dorm-45")].filter(Boolean) : [];
+    const dorms = p.scale > 1.6 && !fit ? [placeById.get("dorm-45a"), placeById.get("dorm-45b"), placeById.get("dorm-45")].filter(place => place && placeInScope(place)) : [];
     const occupants = [];
+    const named = new Map();
     function drawLabel(label, point) {
       if (p.isBehind?.(point)) return;
       const [x, y] = p.pixel(point);
+      if (named.get(label)?.some(position => distance(position, [x, y]) < 80)) return;
       const half = ctx.measureText(label).width / 2;
       const box = [x - half - 5, y - 8, x + half + 5, y + 8];
       if (x < 10 || x > p.width - 10 || y < 10 || y > p.height - 10 || occupants.some(other => overlaps(box, other))) return;
       occupants.push(box);
+      const previous = named.get(label);
+      if (previous) previous.push([x, y]);
+      else named.set(label, [[x, y]]);
       ctx.lineWidth = 3.6;
       ctx.strokeStyle = "#fffdf5";
       ctx.strokeText(label, x, y);
       ctx.fillStyle = colors.ink;
       ctx.fillText(label, x, y);
     }
-    for (const place of [...dorms, ...campusLabels.filter(place => !dorms.includes(place))]) {
+    for (const place of [...dorms, ...campusLabels.filter(place => !dorms.includes(place) && placeInScope(place))]) {
       if (!names.has(place.id) && !(p.scale > .9 && !fit)) continue;
       const label = place.id === "library" ? "图书馆" : place.id === "teaching-2" ? "二教" : place.name;
       drawLabel(label, place.position);
     }
     if (!fit && p.scale > .62) {
       for (const { venue, box: [w, s, e, n] } of sports) {
-        if (venue.name && Math.max(e - w, n - s) * p.scale >= 22) drawLabel(venue.name, [(w + e) / 2, (s + n) / 2]);
+        const point = [(w + e) / 2, (s + n) / 2];
+        if (venue.name && Math.max(e - w, n - s) * p.scale >= 22
+          && (state.scope === "overview" || withinArea(point, mainZone))) drawLabel(venue.name, point);
       }
     }
     if (lakeLabel && !p.isBehind?.(lakeLabel)) {
@@ -809,7 +735,7 @@
     const showTrace = fit || $("algorithm-details").open;
     const previous = !fit && baseLayers.get(surface);
     // Raster reuse is limited to a pure 2D translation at unchanged scale.
-    const sameFlatScale = previous && !previous.layer.tilt && !p.tilt && previous.layer.scale === p.scale
+    const sameFlatScale = previous && previous.scope === state.scope && !previous.layer.tilt && !p.tilt && previous.layer.scale === p.scale
       && previous.ratio === ratio && previous.mode === state.mode && previous.width === p.width && previous.height === p.height;
     const overscan = !fit && !p.tilt ? Math.ceil(Math.min(p.width, p.height) * .16 * ratio) / ratio : 0;
     const key = basemapKey(p, fit, ratio, overscan);
@@ -1024,10 +950,14 @@
     if (!point.every(Number.isFinite)) return;
     const snapped = router.snap(data, ...point, state.mode);
     const snapGap = snapped ? distance(p.pixel([snapped.x, snapped.y]), pixel) : Infinity;
-    const nearest = data.places.map(place => ({ place, gap: distance(pixel, p.pixel(place.position)) }))
+    const nearest = data.places.filter(placeInScope).map(place => ({ place, gap: distance(pixel, p.pixel(place.position)) }))
       .sort((a, b) => a.gap - b.gap)[0];
     if (nearest?.gap < 13 && (nearest.gap < 6 || snapGap > 5)) {
       choosePlace(state.picking, nearest.place);
+      return;
+    }
+    if (state.scope === "main" && (!withinArea(point, mainZone) || (snapped && !withinArea([snapped.x, snapped.y], mainZone)))) {
+      say("当前只显示燕园校区，请在校内选点，或切换回北京大学总览。", true);
       return;
     }
     if (!snapped || snapped.distance > 48 || snapGap > 27) {
@@ -1040,6 +970,48 @@
     const [, , , , , kind, name] = data.edges[snapped.edge];
     const label = name || (smallPaths.has(kind) ? "步行小径选点" : "地图选点");
     select(state.picking, { point: [snapped.x, snapped.y], label });
+  }
+
+  function fitScope() {
+    cancelFlight();
+    if (tiltAnimation) cancelAnimationFrame(tiltAnimation);
+    tiltAnimation = 0;
+    clearTimeout(settleTimer);
+    cameraInMotion = false;
+    state.mapMode = null;
+    const [x, y] = mapScopes[state.scope].center;
+    Object.assign(camera, { x, y, zoom: 1, tilt: 0 });
+    reflectMapMode();
+    draw();
+  }
+
+  function switchScope() {
+    state.scope = state.scope === "overview" ? "main" : "overview";
+    const main = state.scope === "main";
+    const button = $("scope-toggle");
+    button.textContent = main ? "燕园校区" : "北京大学";
+    button.title = main ? "切换至北京大学总览" : "切换至燕园校区";
+    button.setAttribute("aria-pressed", String(main));
+    $("scope-legend-label").textContent = main ? "燕园校区" : "北京大学总览（示意）";
+    $("scope-legend").title = main ? "燕园校区的实际地图轮廓" : "校区与周边的地图示意范围";
+    $("map").setAttribute("aria-label", main ? "燕园校区地图，可在路线面板选择地图取点" : "北京大学总览地图，可在路线面板选择地图取点");
+    for (const item of $("presets").children) {
+      item.hidden = !placeInScope(placeById.get(item.dataset.from)) || !placeInScope(placeById.get(item.dataset.to));
+    }
+    let removedEndpoint = false;
+    for (const role of ["start", "end"]) {
+      closeSearch(role);
+      if (byRole[role] && !endpointInScope(byRole[role])) {
+        byRole[role] = null;
+        $(role + "-input").value = "";
+        removedEndpoint = true;
+      }
+    }
+    if (removedEndpoint) resetResult();
+    if (!byRole.start || !byRole.end) setPick(!byRole.start ? "start" : "end");
+    renderHome();
+    say("");
+    fitScope();
   }
 
   for (const role of ["start", "end"]) {
@@ -1116,6 +1088,8 @@
     const button = document.createElement("button");
     button.type = "button";
     button.className = "preset";
+    button.dataset.from = from;
+    button.dataset.to = to;
     button.textContent = label;
     button.addEventListener("click", () => {
       choosePlace("start", placeById.get(from), { save: false, compute: false });
@@ -1195,17 +1169,8 @@
   $("street-seek").addEventListener("input", event => state.street?.seek(Number(event.target.value) / 1000));
   $("zoom-in").addEventListener("click", () => updateZoom(1.32));
   $("zoom-out").addEventListener("click", () => updateZoom(1 / 1.32));
-  $("zoom-fit").addEventListener("click", () => {
-    cancelFlight();
-    if (tiltAnimation) cancelAnimationFrame(tiltAnimation);
-    tiltAnimation = 0;
-    clearTimeout(settleTimer);
-    cameraInMotion = false;
-    state.mapMode = null;
-    Object.assign(camera, { x: center[0], y: center[1], zoom: 1, tilt: 0 });
-    reflectMapMode();
-    draw();
-  });
+  $("zoom-fit").addEventListener("click", fitScope);
+  $("scope-toggle").addEventListener("click", switchScope);
   $("map-mode").addEventListener("click", event => {
     const mode = event.target.closest("[data-map-mode]")?.dataset.mapMode;
     if (mode) setMapMode(mode);
@@ -1230,7 +1195,10 @@
     if (event.pointerType !== "mouse" || event.buttons) return;
     const point = pointFromEvent(event);
     const p = projection(canvas);
-    const signal = [...campusSignals, ...routeSignals(selectedResult())].find(item => distance(p.pixel([item.x, item.y]), point) < 6);
+    const signal = [...campusSignals, ...routeSignals(selectedResult())].find(item => {
+      const position = [item.x, item.y];
+      return (state.scope === "overview" || withinArea(position, mainZone)) && distance(p.pixel(position), point) < 6;
+    });
     canvas.title = signal ? `${signal.name ? `${signal.name} · ` : ""}交通信号灯` : "";
   });
   canvas.addEventListener("keydown", event => {
