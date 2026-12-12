@@ -36,10 +36,8 @@
   const subsecond = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 1 });
   const homeKey = "yanyuan-route-lab.home.v1";
   const nodePoints = data.nodes.map(([, x, y]) => [x, y]);
-  const displayEdges = Array.isArray(data.mapEdges) ? data.mapEdges.map(index => data.edges[index]).filter(Boolean) : data.edges;
-  const mapEdges = displayEdges.map(([a, b, , forward, backward, kind]) => ({
-    a, b, access: forward | backward, small: smallPaths.has(kind), box: boundsOf([nodePoints[a], nodePoints[b]])
-  }));
+  const mapEdges = prepareMapEdges(data.mapEdges);
+  const overviewEdges = Array.isArray(data.overviewMapEdges) ? prepareMapEdges(data.overviewMapEdges) : mapEdges;
   const zones = (data.areas?.length ? data.areas : [{ id: "main-campus", ring: data.boundary }])
     .filter(item => item.ring?.length > 2)
     .map(item => ({ ...item, ring: consistentRing(item.ring), box: boundsOf(item.ring) }));
@@ -535,7 +533,13 @@
       const venues = sports.filter(({ box }) => visible(box, p, view)).map(({ venue }) => venue);
       window.YanyuanSports.draw(ctx, venues, p, { detailed: p.scale >= .8 });
     }
-    drawRoads(ctx, p, view);
+    ctx.restore();
+    ctx.save();
+    ctx.clip(outline);
+    drawRoads(ctx, p, view, state.scope === "overview" ? overviewEdges : mapEdges);
+    ctx.restore();
+    ctx.save();
+    ctx.clip(campusClip);
     const buildings = structures.filter(({ building, box }) => visible(box, p, view, building.height));
     if (p.tilt) atlas.drawBuildings(ctx, buildings.map(({ building }) => building), p, colors);
     else drawFlatBuildings(ctx, buildings, p);
@@ -554,13 +558,20 @@
     return (value % divisor + divisor) % divisor;
   }
 
-  function drawRoads(ctx, p, view) {
+  function prepareMapEdges(indexes) {
+    const edges = Array.isArray(indexes) ? indexes.map(index => data.edges[index]).filter(Boolean) : data.edges;
+    return edges.map(([a, b, , forward, backward, kind]) => ({
+      a, b, access: forward | backward, small: smallPaths.has(kind), box: boundsOf([nodePoints[a], nodePoints[b]])
+    }));
+  }
+
+  function drawRoads(ctx, p, view, edges) {
     const bit = { walk: 1, bike: 2, car: 4 }[state.mode];
     const projected = new Array(nodePoints.length);
     const paths = Array.from({ length: 4 }, () => new Path2D());
     const screen = view.screen;
     const perspective = p.tilt && p.projectSegment;
-    for (const { a, b, box, access, small } of mapEdges) {
+    for (const { a, b, box, access, small } of edges) {
       if (view.world && !overlaps(box, view.world)) continue;
       const line = perspective ? p.projectSegment(nodePoints[a], nodePoints[b])
         : [projected[a] ??= p.pixel(nodePoints[a]), projected[b] ??= p.pixel(nodePoints[b])];

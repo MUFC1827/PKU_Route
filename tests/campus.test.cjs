@@ -173,6 +173,17 @@ test("the single overview outline includes all display parcels and their illustr
     assert.ok(campus.areas.every(area => !covers(area.ring, gap)), "an illustrated gap must remain distinct from mapped parcels");
   }
   assert.ok(!covers(outline, [-530, -430]), "the overview should keep the southwest indentation in the sketch");
+
+  const campusRoads = new Set(campus.mapEdges);
+  const overviewRoads = new Set(campus.overviewMapEdges);
+  assert.equal(overviewRoads.size, campus.overviewMapEdges.length);
+  assert.ok(campus.mapEdges.every(index => overviewRoads.has(index)));
+  assert.ok(overviewRoads.size > campusRoads.size && overviewRoads.size < campus.edges.length);
+  const additionalStreets = new Set(campus.overviewMapEdges.filter(index => !campusRoads.has(index))
+    .map(index => campus.edges[index][6]));
+  for (const street of ["颐和园路", "中关村北大街", "成府路"]) {
+    assert.ok(additionalStreets.has(street), `show ${street} between the parcels in the overview`);
+  }
 });
 
 test("campus sports layers preserve sourced pitch, track, basketball and volleyball footprints", () => {

@@ -69,6 +69,23 @@ def contains(point, ring):
     return inside
 
 
+def segment_touches_polygon(start, end, ring):
+    def turn(a, b, c):
+        return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+    if contains(start, ring) or contains(end, ring):
+        return True
+    west, east = sorted((start[0], end[0]))
+    south, north = sorted((start[1], end[1]))
+    for a, b in zip(ring, ring[1:]):
+        if (max(a[0], b[0]) < west or min(a[0], b[0]) > east
+                or max(a[1], b[1]) < south or min(a[1], b[1]) > north):
+            continue
+        if turn(start, end, a) * turn(start, end, b) <= 0 and turn(a, b, start) * turn(a, b, end) <= 0:
+            return True
+    return False
+
+
 def motor_access(properties):
     return next((properties[k] for k in ('motorcar', 'motor_vehicle', 'vehicle') if k in properties), None)
 
@@ -442,6 +459,8 @@ def build(osm_path, version):
     # scenery limited to documented university parcels.
     map_edges = [index for index, edge in enumerate(graph_edges) if is_campus_segment(edge)]
     overview_boundary = read_overview_boundary(areas)
+    overview_map_edges = [index for index, (a, b, *_) in enumerate(graph_edges)
+                          if segment_touches_polygon(graph_nodes[a][1:], graph_nodes[b][1:], overview_boundary)]
     buildings = [building for building in buildings if campus_footprint(building['ring'])]
     parks = [ring for ring in parks if campus_footprint(ring)]
     campus_water = [[project(points[node]) for node in ring] for ring in water_rings]
@@ -507,7 +526,8 @@ def build(osm_path, version):
             'attribution': '© OpenStreetMap contributors',
             'sources': {'westGate': WEST_GATE_SOURCE, 'boyaTower': BOYA_SOURCE, 'wict': WICT_SOURCE,
                         'campus': PKU_CAMPUS_MAP, 'landUse': PKU_LAND_USE, 'nsd': NSD_CAMPUS_SOURCE, 'dorms': DORM_MAP},
-            'nodes': graph_nodes, 'edges': graph_edges, 'mapEdges': map_edges, 'overviewBoundary': overview_boundary,
+            'nodes': graph_nodes, 'edges': graph_edges, 'mapEdges': map_edges, 'overviewMapEdges': overview_map_edges,
+            'overviewBoundary': overview_boundary,
             'places': places, 'buildings': buildings, 'parks': parks, 'sports': sports,
             'coverage': [project(point) for point in coverage], 'areas': areas, 'signals': signals, 'trees': trees,
             'boundary': [project(point) for point in boundary],
@@ -523,7 +543,7 @@ def main():
     args = options.parse_args()
     data = build(args.osm, args.snapshot)
     args.out.write_text('/* © OpenStreetMap contributors. Data derived under ODbL 1.0. */\nwindow.YANYUAN = ' + json.dumps(data, ensure_ascii=False, separators=(',', ':')) + ';\n', encoding='utf-8', newline='\n')
-    print({field: len(data[field]) for field in ('nodes', 'edges', 'mapEdges', 'overviewBoundary', 'places', 'buildings', 'areas', 'sports', 'signals', 'trees')})
+    print({field: len(data[field]) for field in ('nodes', 'edges', 'mapEdges', 'overviewMapEdges', 'overviewBoundary', 'places', 'buildings', 'areas', 'sports', 'signals', 'trees')})
     print('road segments by mode:', {mode: sum(bool((edge[3] | edge[4]) & bit) for edge in data['edges'])
                                             for mode, bit in [('walk', 1), ('bike', 2), ('car', 4)]})
     print('searched places:', dict(Counter(place['kind'] for place in data['places'])))

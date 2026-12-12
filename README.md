@@ -1,6 +1,6 @@
 # 燕园寻路实验室 · YanyuanRouteLab
 
-面向第一次在北京大学燕园校区和周边园区找路的同学。选择起终点、出行模式和优化目标，查看路线和六种算法各自的搜索过程。「北京大学」总览使用按草图绘制的一整块外轮廓。左下角入口可切换至仅显示真实主校区边界的「燕园校区」视图，再点一次回到总览。总览外形用于地图展示，地块范围和导航权限由核对后的 OSM 数据决定。
+面向第一次在北京大学燕园校区和周边园区找路的同学。选择起终点、出行模式和优化目标，查看路线和六种算法各自的搜索过程。「北京大学」总览使用按草图绘制的一整块外轮廓，轮廓内的实际道路连续显示。左下角入口可切换至仅显示真实主校区边界的「燕园校区」视图，再点一次回到总览。总览外形用于地图展示，地块范围和导航权限由核对后的 OSM 数据决定。
 
 [打开燕园寻路实验室](https://mufc1827.github.io/PKU_Route/)
 
@@ -53,7 +53,7 @@ node tests/benchmark.cjs
 
 ## 数据来源与精度
 
-- 建筑轮廓、路网和地物来自 2026-12-11 的 OpenStreetMap 区域快照，完整路径图含 5,913 个路网节点、6,746 个道路分段。默认底图按 14 个北大地块轮廓裁切，绘制其中 2,419 个道路分段和 399 个楼体轮廓。另保留 14 处有实际映射轮廓的体育场地，球场标线为示意。共有 67 个可查地点。路网保留 124 个已标注的交通信号节点，默认显示校内节点，路线使用的校外信号节点随路线出现。署名为 © OpenStreetMap contributors，衍生路网数据遵循 ODbL。 [燕园边界](https://www.openstreetmap.org/way/1330709889) · [OpenStreetMap 许可与署名](https://www.openstreetmap.org/copyright) · [信号节点定义](https://wiki.openstreetmap.org/wiki/Tag:highway%3Dtraffic_signals)
+- 建筑轮廓、路网和地物来自 2026-12-11 的 OpenStreetMap 区域快照，完整路径图含 5,913 个路网节点、6,746 个道路分段。已核对的 14 个北大地块包含 2,419 个道路分段和 399 个楼体轮廓。总览地图另绘制外轮廓内的实际道路，路段绘制在外轮廓处裁切。另保留 14 处有实际映射轮廓的体育场地，球场标线为示意。共有 67 个可查地点。路网保留 124 个已标注的交通信号节点，默认显示校内节点，路线使用的校外信号节点随路线出现。署名为 © OpenStreetMap contributors，衍生路网数据遵循 ODbL。 [燕园边界](https://www.openstreetmap.org/way/1330709889) · [OpenStreetMap 许可与署名](https://www.openstreetmap.org/copyright) · [信号节点定义](https://wiki.openstreetmap.org/wiki/Tag:highway%3Dtraffic_signals)
 - 燕园主校区围界与北大独立园区使用不同样式。国家发展研究院的现行导航点是西侧的**承泽园院区**，朗润园则落在燕园主校区围界内。物理学院、化学院、燕东新园工学院等相应教学用地按独立地块绘制。校方资料用于核对地块归属和名称，边界形状取自对照后的 OSM 轮廓。 [北大海淀本部用地规划](https://zys.pku.edu.cn/web_zys/htmlsub/h30.html) · [国发院承泽园与朗润园说明](https://nsd.pku.edu.cn/czy/czyjctj/515984.htm) · [燕东新园官方说明](https://zwb.pku.edu.cn/zwdt/xwdt/50120zwb377789.htm)
 - 45 楼、45 甲楼和 45 乙楼为独立建筑及搜索目标。两栋带甲乙后缀的楼使用各自的 OSM 轮廓；端点接到附近可通行道路。 [北大学生公寓楼栋资料](https://dorm.pku.edu.cn/guide/xsgy_fw/ggylpmt/index2.htm) · [45甲楼轮廓](https://www.openstreetmap.org/way/272303337) · [45乙楼轮廓](https://www.openstreetmap.org/way/272303338)
 - 校方资料用于核对正式命名、园区相对位置和通行规则。按现有西门步行出入口与校方说明，把连接该处的三个已绘制连接段加入步行图。王选所的标点为根据所方示意图核对的道路附近参考点。现场门禁、施工和活动管制以校方公告为准。 [北大燕园导览](https://www.pku.edu.cn/visit.html#p2) · [西门通行资料](https://news.pku.edu.cn/mtbdnew/284-199411.htm) · [王选所交通示意](https://wict.pku.edu.cn/gywm/lxwm1/index.htm) · [北大保卫部校园交通](https://bwb.pku.edu.cn/ywbl/xyjt/)
