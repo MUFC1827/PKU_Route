@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#faf7f3">
-  <meta name="description" content="规划北京大学校园和周边路线，在二维、三维地图和六种图搜索算法之间切换。">
+  <meta name="description" content="在真实燕园路网和可手算的小图上比较六种图搜索算法。">
   <title>燕园寻路实验室</title>
   <style>
 :root {
@@ -116,8 +116,6 @@ h1, h2, h3, p { margin: 0; }
   color: var(--route-deep);
 }
 
-.brand p { margin-top: 4px; color: var(--muted); font-size: 11px; letter-spacing: .14em; }
-
 .segmented {
   display: flex;
   align-items: stretch;
@@ -165,6 +163,68 @@ h1, h2, h3, p { margin: 0; }
   background: #e7ecde;
 }
 
+.workspace:has(.lab:not([hidden])) {
+  height: auto;
+  min-height: calc(100dvh - 107px);
+  background: #f3f0eb;
+}
+
+.lab {
+  width: min(100%, 1460px);
+  margin: 0 auto;
+  padding: 34px clamp(18px, 4vw, 64px) 38px;
+}
+
+.lab-header, .lab-case-head, .lab-playback { display: flex; gap: 16px; justify-content: space-between; }
+.lab-header { align-items: flex-end; margin-bottom: 22px; }
+.lab-header h2 { font: 700 clamp(28px, 3.5vw, 46px)/1.15 "Songti SC", SimSun, serif; color: var(--route-deep); }
+.lab-source { flex: 0 0 auto; color: var(--route-deep); font-size: 13px; text-underline-offset: 4px; }
+.lab-cases { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 15px; }
+.lab-cases button { background: var(--card); border: 1px solid var(--line); border-radius: 7px; padding: 8px 13px; color: var(--ink); min-height: 37px; }
+.lab-cases button[aria-pressed="true"] { color: white; background: var(--route-deep); border-color: var(--route-deep); }
+.lab-board { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(390px, .85fr); gap: 14px; }
+.lab-visual, .lab-results { min-width: 0; background: var(--card); border: 1px solid var(--line); border-radius: 11px; overflow: hidden; }
+.lab-case-head { min-height: 57px; align-items: center; padding: 12px 15px; }
+.lab-case-head h3, .lab-results h3 { font-size: 18px; line-height: 1.25; }
+#lab-open-map { flex: 0 0 auto; }
+.lab-plot { position: relative; height: clamp(315px, 45vh, 478px); border-block: 1px solid var(--line); }
+#lab-graph { display: block; width: 100%; height: 100%; }
+.lab-legend { pointer-events: none; position: absolute; right: 10px; bottom: 10px; display: flex; flex-wrap: wrap; gap: 10px; background: #fffdf7ed; border: 1px solid var(--line); border-radius: 5px; padding: 5px 7px; font-size: 11px; }
+.lab-legend i { display: inline-block; width: 12px; height: 2px; margin-right: 4px; vertical-align: middle; background: #47768a; }
+.lab-legend span:last-child i { background: var(--route); }
+.lab-playback { align-items: center; justify-content: flex-start; padding: 10px 13px; gap: 8px; }
+.lab-playback button { flex: 0 0 auto; }
+.lab-playback input { flex: 1 1 auto; min-width: 0; accent-color: var(--route); }
+.lab-playback output { flex: 0 0 auto; min-width: 56px; color: var(--muted); font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; }
+.lab-results { padding: 15px; }
+.lab-table-wrap { margin-top: 13px; }
+.lab-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.lab-table th, .lab-table td { padding: 8px 5px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+.lab-table thead th { color: var(--muted); font-size: 11px; font-weight: 600; }
+.lab-table th:first-child { text-align: left; width: 34%; }
+.lab-table tr[data-selected="true"] { background: var(--tint); }
+.lab-table button { padding: 3px 0; min-height: 24px; border: 0; background: transparent; color: var(--route-deep); text-align: left; font-size: inherit; font-weight: 650; white-space: normal; }
+.lab-table button:hover { text-decoration: underline; }
+.lab-finding { border-inline-start: 3px solid var(--route); margin-top: 15px; padding: 6px 9px; font-size: 14px; line-height: 1.65; }
+
+@media (max-width: 900px) {
+  .lab-board { grid-template-columns: 1fr; }
+  .lab-header { align-items: flex-start; }
+}
+
+@media (max-width: 540px) {
+  .lab { padding: 18px 12px 20px; }
+  .lab-header { display: block; margin-bottom: 12px; }
+  .lab-source { display: inline-block; margin-top: 7px; }
+  .lab-cases { gap: 5px; }
+  .lab-cases button { flex: 1 1 106px; padding-inline: 5px; font-size: 12px; }
+  .lab-plot { height: 300px; }
+  .lab-case-head, .lab-results { padding-inline: 10px; }
+  .lab-case-head { gap: 5px; }
+  .lab-table { font-size: 12px; }
+  .lab-table th, .lab-table td { padding-inline: 3px; }
+}
+
 .map-panel {
   position: absolute;
   inset: 0;
@@ -184,7 +244,7 @@ h1, h2, h3, p { margin: 0; }
 #map:active { cursor: grabbing; }
 #map-panel:has(~ #controls .pick-button[aria-pressed="true"]) #map { cursor: crosshair; }
 
-.map-status, .map-caption {
+.map-status {
   position: absolute;
   right: var(--gutter);
   margin: 0;
@@ -201,8 +261,7 @@ h1, h2, h3, p { margin: 0; }
 }
 
 .map-status { top: var(--gutter); }
-.map-status:empty, .map-caption:empty { display: none; }
-.map-caption { right: calc(var(--gutter) + 138px); bottom: var(--gutter); }
+.map-status:empty { display: none; }
 
 .scope-toggle {
   position: absolute;
@@ -232,7 +291,6 @@ h1, h2, h3, p { margin: 0; }
 }
 
 .map-mode button { min-width: 40px; }
-.map-mode:has(#atlas-street:not([hidden])) ~ .map-caption { right: calc(var(--gutter) + 181px); }
 
 .map-legend {
   position: absolute;
@@ -551,7 +609,6 @@ input[type="range"]:disabled { cursor: default; }
 .algorithm-title h3 { font-size: 13px; }
 .algorithm-title span { color: var(--route-deep); font-size: 9px; white-space: nowrap; }
 .algorithm-title span[data-complete="true"] { color: #4e675c; }
-.algorithm-summary { margin-top: 2px; color: var(--muted); font-size: 10px; line-height: 1.25; }
 .algorithm-stats { display: flex; flex-wrap: wrap; gap: 5px 10px; margin: 4px 0 0; }
 .algorithm-stats div { white-space: nowrap; }
 .algorithm-stats dt { color: var(--muted); font-size: 9px; }
@@ -605,8 +662,7 @@ input[type="range"]:disabled { cursor: default; }
   .feature-area { position: relative; inset: auto; width: auto; min-height: 410px; margin: 0 var(--gutter); overflow: visible; padding: 14px; }
   .workspace:has(.feature-area:not([hidden])) .route-card { order: 2; }
   .street-stage { min-height: 320px; }
-  .map-status, .map-caption { max-width: 78%; }
-  .map-caption { left: var(--gutter); right: auto !important; bottom: calc(var(--gutter) + 51px); max-width: calc(100% - 178px); }
+  .map-status { max-width: 78%; }
   .comparison { grid-template-rows: auto auto; }
   .comparison-grid, .comparison-grid[data-filter] { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto; grid-auto-rows: minmax(215px, auto); }
   .comparison-card canvas { min-height: 145px; }
@@ -643,18 +699,56 @@ input[type="range"]:disabled { cursor: default; }
       <span class="brand-mark" aria-hidden="true"><i></i></span>
       <div>
         <h1>燕园寻路实验室</h1>
-        <p>北京大学 · 燕园与周边</p>
       </div>
     </div>
     <nav class="segmented view-switch" id="view-group" aria-label="工作区视图">
-      <button type="button" data-view="map" aria-pressed="true">校园地图</button>
+      <button type="button" data-view="lab" aria-pressed="true">课程演示</button>
+      <button type="button" data-view="map" aria-pressed="false">校园地图</button>
       <button type="button" data-view="compare" aria-pressed="false">算法对照</button>
       <button type="button" data-view="street" aria-pressed="false">街景漫游</button>
     </nav>
   </header>
 
   <main id="workspace" class="workspace">
-    <section id="map-panel" class="map-panel" aria-label="燕园校园地图">
+    <section id="lab" class="lab" aria-labelledby="lab-title">
+      <header class="lab-header">
+        <div>
+          <h2 id="lab-title">校园路网中的图搜索</h2>
+        </div>
+        <a class="lab-source" href="https://github.com/MUFC1827/PKU_Route#readme" target="_blank" rel="noopener noreferrer">源码与复现实验</a>
+      </header>
+      <div id="lab-cases" class="lab-cases" role="group" aria-label="选择实验"></div>
+      <div class="lab-board">
+        <section class="lab-visual" aria-labelledby="lab-case-title">
+          <header class="lab-case-head">
+            <h3 id="lab-case-title"></h3>
+            <button type="button" id="lab-open-map" class="outline-button">在地图中打开</button>
+          </header>
+          <div class="lab-plot">
+            <canvas id="lab-graph" role="img" aria-label="当前实验的路网及搜索轨迹"></canvas>
+            <div class="lab-legend" aria-hidden="true"><span><i></i>搜索轨迹</span><span><i></i>最终路线</span></div>
+          </div>
+          <div class="lab-playback">
+            <button type="button" class="primary-button" id="lab-play">播放搜索</button>
+            <button type="button" class="outline-button" id="lab-step">单步</button>
+            <input type="range" id="lab-range" min="0" max="0" value="0" aria-label="实验搜索进度">
+            <output id="lab-progress" for="lab-range"></output>
+          </div>
+        </section>
+        <section class="lab-results" aria-labelledby="lab-results-title">
+          <header><h3 id="lab-results-title">算法结果</h3></header>
+          <div class="lab-table-wrap">
+            <table class="lab-table">
+              <thead><tr><th scope="col">算法</th><th scope="col">距离 (m)</th><th scope="col">估时 (s)</th><th scope="col">路段</th><th scope="col">展开</th></tr></thead>
+              <tbody id="lab-rows"></tbody>
+            </table>
+          </div>
+          <p id="lab-finding" class="lab-finding" aria-live="polite"></p>
+        </section>
+      </div>
+    </section>
+
+    <section id="map-panel" class="map-panel" aria-label="燕园校园地图" hidden>
       <canvas id="map" tabindex="0" aria-label="燕园交互地图，可在路线面板选择地图取点"></canvas>
       <p id="map-status" class="map-status" role="status"></p>
       <div class="map-legend" aria-label="地图图例">
@@ -674,10 +768,9 @@ input[type="range"]:disabled { cursor: default; }
         <button type="button" data-map-mode="3d" aria-label="三维鸟瞰" aria-pressed="false">3D</button>
         <button type="button" id="atlas-street" title="从当前区域进入街景" hidden>进入街景</button>
       </div>
-      <p id="map-caption" class="map-caption">拖动平移 · 滚轮缩放</p>
     </section>
 
-    <aside id="controls" class="route-card" aria-label="路线规划">
+    <aside id="controls" class="route-card" aria-label="路线规划" hidden>
       <div class="card-heading">
         <h2>路线规划</h2>
         <div class="heading-actions">
@@ -768,7 +861,7 @@ input[type="range"]:disabled { cursor: default; }
 
     <section id="comparison" class="feature-area comparison" aria-labelledby="comparison-title" hidden>
       <div class="feature-heading">
-        <div><h2 id="comparison-title">算法对照</h2><p>同一起终点与出行方式，各算法完成时立即显示路线。</p></div>
+        <h2 id="comparison-title">算法对照</h2>
         <div class="comparison-actions">
           <div id="comparison-filter" class="segmented" role="group" aria-label="选择对照算法组">
             <button type="button" data-filter="all" aria-pressed="true">全部</button>
@@ -786,7 +879,6 @@ input[type="range"]:disabled { cursor: default; }
         <article class="comparison-card">
           <div class="comparison-meta">
             <div class="algorithm-title"><h3></h3><span data-state></span></div>
-            <p class="algorithm-summary"></p>
             <dl class="algorithm-stats">
               <div><dt>路线</dt><dd data-distance>—</dd></div>
               <div><dt>展开</dt><dd data-expansions>—</dd></div>
@@ -802,7 +894,7 @@ input[type="range"]:disabled { cursor: default; }
     <section id="street" class="feature-area street" aria-labelledby="street-title" hidden>
       <div class="feature-heading">
         <h2 id="street-title">街景漫游</h2>
-        <p>拖动改变视角 · 滚轮调整视野 · 方向键或 WASD 移动</p>
+        <p>拖动转向 · 方向键移动</p>
       </div>
       <div class="street-stage">
         <canvas id="street-canvas" tabindex="0" aria-label="燕园建筑和道路的三维示意街景"></canvas>
@@ -816,9 +908,7 @@ input[type="range"]:disabled { cursor: default; }
   </main>
 
   <footer class="app-footer">
-    <p>路线与建筑基于离线地图快照</p>
     <div>
-      <a href="https://www.pku.edu.cn/visit.html#p2" target="_blank" rel="noopener noreferrer">北大校园导览</a>
       <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a>
     </div>
   </footer>
@@ -2913,6 +3003,367 @@ window.YANYUAN = {"snapshot":"2026-12-11","source":"https://www.openstreetmap.or
 
 </script>
 <script>
+(function (root) {
+  "use strict";
+
+  const smallGraph = {
+    nodes: [[0, 0, 0], [1, 0, 27], [2, 45, 27], [3, 35, -16], [4, 70, 0]],
+    edges: [
+      [0, 1, 30, 1, 0, "footway", "上支路"],
+      [1, 2, 50, 1, 0, "footway", "上支路"],
+      [2, 4, 44, 1, 0, "footway", "上支路"],
+      [0, 4, 105, 1, 0, "footway", "直达路"],
+      [0, 3, 40, 1, 0, "steps", "台阶近路"],
+      [3, 4, 40, 1, 0, "steps", "台阶近路"]
+    ]
+  };
+  const labels = ["起点", "A", "B", "C", "终点"];
+  const cases = [
+    {
+      id: "campus",
+      label: "燕园同图对照",
+      title: "35楼到第二教学楼",
+      objective: "distance",
+      mode: "walk",
+      startPlace: "dorm-35",
+      endPlace: "teaching-2"
+    },
+    {
+      id: "hops",
+      label: "路段数与距离",
+      title: "走的路段少，路线就短吗？",
+      objective: "distance",
+      mode: "walk",
+      labels
+    },
+    {
+      id: "time",
+      label: "距离与用时",
+      title: "最近的路一定最快吗？",
+      objective: "time",
+      mode: "walk",
+      labels
+    }
+  ];
+
+  function campusEndpoint(data, router, id, mode) {
+    const place = data.places.find(candidate => candidate.id === id);
+    if (!place) throw new RangeError("Experiment place not found: " + id);
+    const points = place.anchors?.length ? place.anchors : [place.position];
+    let best = null;
+    for (const [x, y] of points) {
+      const snapped = router.snap(data, x, y, mode);
+      if (snapped && (!best || snapped.distance < best.distance)) best = snapped;
+    }
+    if (!best || best.distance > 42) throw new RangeError("Experiment place has no nearby walkable edge: " + id);
+    return best;
+  }
+
+  function run(data, router, id) {
+    const scenario = cases.find(item => item.id === id);
+    if (!scenario) throw new RangeError("Unknown routing experiment: " + id);
+    const { mode, objective, startPlace, endPlace } = scenario;
+    const graph = startPlace ? data : smallGraph;
+    const [start, end] = startPlace
+      ? [startPlace, endPlace].map(place => campusEndpoint(data, router, place, mode))
+      : [{ node: 0 }, { node: 4 }];
+    return { scenario, graph, start, end, ...router.compute(graph, { start, end, mode, objective }) };
+  }
+
+  const experiments = { cases, smallGraph, run };
+  if (typeof module === "object" && module.exports) module.exports = experiments;
+  else root.YanyuanExperiments = experiments;
+})(globalThis);
+
+</script>
+<script>
+(() => {
+  "use strict";
+
+  const exact = ["dijkstra", "astar", "bidirectional", "alt"];
+  const order = [...exact, "bfs", "dfs"];
+  const number = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 1 });
+  const integer = new Intl.NumberFormat("zh-CN");
+  const round = value => Number.isFinite(value) ? number.format(value) : "—";
+
+  function create(root, data, router, algorithms, openMap) {
+    const get = id => root.querySelector(`#${id}`);
+    const canvas = get("lab-graph");
+    const tabs = get("lab-cases");
+    const rows = get("lab-rows");
+    const play = get("lab-play");
+    const step = get("lab-step");
+    const range = get("lab-range");
+    const progress = get("lab-progress");
+    const mapButton = get("lab-open-map");
+    const experiments = window.YanyuanExperiments;
+    const cache = new Map();
+    let active, selected, frame, backdrop, playing = 0;
+
+    function getRun(id) {
+      if (!cache.has(id)) cache.set(id, experiments.run(data, router, id));
+      return cache.get(id);
+    }
+
+    function finding(run) {
+      const { scenario, results } = run;
+      const baseline = results.find(item => item.id === "dijkstra");
+      if (scenario.id === "campus") {
+        const weighted = results.filter(item => exact.includes(item.id));
+        if (weighted.some(item => Math.abs(item.cost - baseline.cost) > 1e-6)) return "带权算法的结果不一致，请核对路网和边权。";
+        const fewest = weighted.reduce((a, b) => a.trace.length <= b.trace.length ? a : b);
+        return `同为 ${round(baseline.distance)} 米，展开次数从 Dijkstra 的 ${integer.format(baseline.trace.length)} 次降至 ${algorithms[fewest.id].name} 的 ${integer.format(fewest.trace.length)} 次。`;
+      }
+      if (scenario.id === "hops") {
+        const bfs = results.find(item => item.id === "bfs");
+        return `BFS 走 ${bfs.hops} 段、${round(bfs.distance)} 米。最短距离路线走 ${baseline.hops} 段、${round(baseline.distance)} 米。`;
+      }
+      const shortest = getRun("hops").results.find(item => item.id === "dijkstra");
+      return `最短路线 ${round(shortest.distance)} 米，预计 ${round(shortest.seconds)} 秒。最快路线 ${round(baseline.distance)} 米，预计 ${round(baseline.seconds)} 秒。`;
+    }
+
+    function stop() {
+      if (playing) cancelAnimationFrame(playing);
+      playing = 0;
+    }
+
+    function changeAlgorithm(id) {
+      stop();
+      selected = active.results.find(item => item.id === id);
+      frame = selected.trace.length;
+      for (const row of rows.rows) {
+        const current = row.dataset.algorithm === id;
+        row.dataset.selected = String(current);
+        row.querySelector("button").setAttribute("aria-pressed", String(current));
+      }
+      draw();
+    }
+
+    function choose(id) {
+      stop();
+      active = getRun(id);
+      backdrop = null;
+      const { scenario, results } = active;
+      for (const button of tabs.querySelectorAll("button")) button.setAttribute("aria-pressed", String(button.dataset.case === id));
+      get("lab-case-title").textContent = scenario.title;
+      mapButton.hidden = !scenario.startPlace;
+      const fragment = document.createDocumentFragment();
+      for (const algorithm of order) {
+        const result = results.find(item => item.id === algorithm);
+        const row = document.createElement("tr");
+        row.dataset.algorithm = algorithm;
+        const name = document.createElement("th");
+        name.scope = "row";
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = algorithms[algorithm].name;
+        button.title = algorithms[algorithm].summary;
+        button.addEventListener("click", () => changeAlgorithm(algorithm));
+        name.append(button);
+        row.append(name);
+        for (const value of [round(result.distance), round(result.seconds), result.hops, integer.format(result.trace.length)]) {
+          const cell = document.createElement("td");
+          cell.textContent = value;
+          row.append(cell);
+        }
+        fragment.append(row);
+      }
+      rows.replaceChildren(fragment);
+      get("lab-finding").textContent = finding(active);
+      changeAlgorithm("dijkstra");
+    }
+
+    function projectFor(run, width, height) {
+      const points = new Set([run.startNode, run.endNode]);
+      for (const { trace, path } of run.results) {
+        for (const [node] of trace) points.add(node);
+        for (const node of path) points.add(node);
+      }
+      const world = Array.from(points, index => run.nodes[index].slice(1));
+      const xs = world.map(point => point[0]), ys = world.map(point => point[1]);
+      const west = Math.min(...xs), east = Math.max(...xs), south = Math.min(...ys), north = Math.max(...ys);
+      const margin = run.scenario.labels ? 42 : 22;
+      const scale = Math.min(Math.max(1, width - margin * 2) / Math.max(east - west, 1),
+        Math.max(1, height - margin * 2) / Math.max(north - south, 1));
+      return ([x, y]) => [width / 2 + (x - (west + east) / 2) * scale, height / 2 - (y - (south + north) / 2) * scale];
+    }
+
+    function polyline(ctx, points, project, closed = false) {
+      points.forEach((point, i) => {
+        if (i) ctx.lineTo(...project(point));
+        else ctx.moveTo(...project(point));
+      });
+      if (closed) ctx.closePath();
+    }
+
+    function campusBackdrop(ctx, run, project) {
+      const { graph } = run;
+      ctx.beginPath();
+      polyline(ctx, graph.overviewBoundary, project, true);
+      ctx.fillStyle = "#efdbdd";
+      ctx.fill();
+      for (const [rings, ink] of [[graph.parks, "#dce5c8"], [graph.water, "#b2d3df"], [graph.buildings.map(building => building.ring), "#c6cac1"]]) {
+        ctx.beginPath();
+        for (const ring of rings) polyline(ctx, ring, project, true);
+        ctx.fillStyle = ink;
+        ctx.fill();
+      }
+      ctx.beginPath();
+      for (const index of graph.overviewMapEdges) {
+        const [a, b] = graph.edges[index];
+        polyline(ctx, [graph.nodes[a].slice(1), graph.nodes[b].slice(1)], project);
+      }
+      ctx.strokeStyle = "#fff9ef";
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    }
+
+    function teachingBackdrop(ctx, run, project) {
+      ctx.font = "12px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      for (const [a, b, meters, , , kind] of run.graph.edges) {
+        const [x1, y1] = project(run.nodes[a].slice(1));
+        const [x2, y2] = project(run.nodes[b].slice(1));
+        const theta = Math.atan2(y2 - y1, x2 - x1);
+        const tipX = x1 + (x2 - x1) * .64, tipY = y1 + (y2 - y1) * .64;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.strokeStyle = "#ad9b93";
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(tipX, tipY);
+        ctx.lineTo(tipX - 8 * Math.cos(theta - .43), tipY - 8 * Math.sin(theta - .43));
+        ctx.lineTo(tipX - 8 * Math.cos(theta + .43), tipY - 8 * Math.sin(theta + .43));
+        ctx.fillStyle = "#ad9b93";
+        ctx.fill();
+        ctx.fillStyle = "#645354";
+        ctx.fillText(`${meters} m${kind === "steps" ? " 台阶" : ""}`, (x1 + x2) / 2, (y1 + y2) / 2 - 11);
+      }
+    }
+
+    function makeBackdrop(width, height, ratio) {
+      const project = projectFor(active, width, height);
+      const layer = document.createElement("canvas");
+      layer.width = canvas.width;
+      layer.height = canvas.height;
+      const ctx = layer.getContext("2d");
+      ctx.scale(ratio, ratio);
+      ctx.fillStyle = "#f1eee8";
+      ctx.fillRect(0, 0, width, height);
+      if (active.scenario.labels) teachingBackdrop(ctx, active, project);
+      else campusBackdrop(ctx, active, project);
+      return { layer, project, width, height, ratio };
+    }
+
+    function draw() {
+      if (!selected) return;
+      const limit = selected.trace.length;
+      range.max = limit;
+      range.value = frame;
+      progress.textContent = `${integer.format(frame)} / ${integer.format(limit)}`;
+      play.textContent = playing ? "暂停" : frame < limit ? "继续" : "播放搜索";
+      const width = canvas.clientWidth, height = canvas.clientHeight;
+      if (!width || !height) return;
+      const ratio = Math.min(window.devicePixelRatio || 1, 2);
+      if (!backdrop || backdrop.width !== width || backdrop.height !== height || backdrop.ratio !== ratio) {
+        canvas.width = Math.round(width * ratio);
+        canvas.height = Math.round(height * ratio);
+        backdrop = makeBackdrop(width, height, ratio);
+      }
+      const ctx = canvas.getContext("2d");
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      ctx.drawImage(backdrop.layer, 0, 0, width, height);
+      const { project } = backdrop;
+      const point = index => active.nodes[index].slice(1);
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      for (const side of [0, 1]) {
+        ctx.beginPath();
+        for (let i = 0; i < frame; i++) {
+          const [node, parent, branch] = selected.trace[i];
+          if (parent >= 0 && branch === side) polyline(ctx, [point(parent), point(node)], project);
+        }
+        ctx.strokeStyle = side ? "#927641" : "#47768a";
+        ctx.globalAlpha = .8;
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+      if (frame >= limit) {
+        ctx.beginPath();
+        polyline(ctx, selected.path.map(point), project);
+        ctx.strokeStyle = "#fffcf7";
+        ctx.lineWidth = 7.5;
+        ctx.stroke();
+        ctx.strokeStyle = "#91424d";
+        ctx.lineWidth = 4.5;
+        ctx.stroke();
+      }
+      const labels = active.scenario.labels;
+      const markers = labels ? labels.map((label, index) => [index, label]) : [[active.startNode, "起"], [active.endNode, "终"]];
+      ctx.font = "600 12px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      for (const [node, label] of markers) {
+        const [x, y] = project(point(node));
+        const endpoint = node === active.startNode || node === active.endNode;
+        ctx.beginPath();
+        ctx.arc(x, y, labels ? 14 : 10, 0, Math.PI * 2);
+        ctx.fillStyle = endpoint ? "#742f3c" : "#fffcf7";
+        ctx.fill();
+        ctx.strokeStyle = endpoint ? "#fffcf7" : "#917d73";
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        ctx.fillStyle = endpoint ? "#ffffff" : "#4e3c40";
+        ctx.fillText(label, x, y);
+      }
+    }
+
+    function toggle() {
+      if (playing) { stop(); draw(); return; }
+      const limit = selected.trace.length;
+      if (!limit) return;
+      if (frame >= limit) frame = 0;
+      const start = frame;
+      const begin = performance.now();
+      const interval = active.scenario.labels ? 750 : Math.max(9, 4200 / limit);
+      function advance(now) {
+        frame = Math.min(limit, start + Math.floor((now - begin) / interval));
+        playing = frame < limit ? requestAnimationFrame(advance) : 0;
+        draw();
+      }
+      playing = requestAnimationFrame(advance);
+      draw();
+    }
+
+    for (const scenario of experiments.cases) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.case = scenario.id;
+      button.textContent = scenario.label;
+      button.addEventListener("click", () => choose(scenario.id));
+      tabs.append(button);
+    }
+    play.addEventListener("click", toggle);
+    step.addEventListener("click", () => {
+      stop();
+      frame = frame >= selected.trace.length ? 1 : frame + 1;
+      draw();
+    });
+    range.addEventListener("input", () => { stop(); frame = Number(range.value); draw(); });
+    mapButton.addEventListener("click", () => openMap(active.scenario));
+    if (typeof ResizeObserver !== "undefined") new ResizeObserver(draw).observe(canvas);
+    choose(experiments.cases[0].id);
+    return { draw, hide() { stop(); } };
+  }
+
+  window.YanyuanLab = { create };
+})();
+
+</script>
+<script>
 (() => {
   "use strict";
 
@@ -2984,7 +3435,7 @@ window.YANYUAN = {"snapshot":"2026-12-11","source":"https://www.openstreetmap.or
     heading.id = `heading-${id}`;
     heading.textContent = spec.name;
     card.setAttribute("aria-labelledby", heading.id);
-    card.querySelector(".algorithm-summary").textContent = spec.summary;
+    heading.title = spec.summary;
     card.querySelector(".algorithm-stats").dataset.stat = id;
     surface.dataset.panel = id;
     surface.setAttribute("aria-label", `${spec.name} 的搜索地图`);
@@ -3134,9 +3585,7 @@ window.YANYUAN = {"snapshot":"2026-12-11","source":"https://www.openstreetmap.or
       button.classList.toggle("is-active", role === candidate);
       button.setAttribute("aria-pressed", String(role === candidate));
     }
-    $("map-status").textContent = !byRole.start && !byRole.end
-      ? "点选地图上的起点和终点"
-      : `地图点选 · ${role === "start" ? "起点" : "终点"}`;
+    $("map-status").textContent = role === "start" ? "点选起点" : "点选终点";
   }
 
   function normalized(value) {
@@ -3782,8 +4231,11 @@ window.YANYUAN = {"snapshot":"2026-12-11","source":"https://www.openstreetmap.or
 
   function setView(view) {
     cancelAnimation();
+    if (state.view === "lab" && view !== "lab") lab.hide();
     state.view = view;
     buttonGroup("view-group", "view", view);
+    $("lab").hidden = view !== "lab";
+    $("controls").hidden = view === "lab";
     $("map-panel").hidden = view !== "map";
     $("comparison").hidden = view !== "compare";
     $("street").hidden = view !== "street";
@@ -3800,7 +4252,23 @@ window.YANYUAN = {"snapshot":"2026-12-11","source":"https://www.openstreetmap.or
     } else {
       state.street?.pause();
     }
+    if (view === "lab") lab.draw();
     requestAnimationFrame(draw);
+  }
+
+  function openExperimentMap(scenario) {
+    const start = placeById.get(scenario.startPlace);
+    const end = placeById.get(scenario.endPlace);
+    if (!placeInScope(start) || !placeInScope(end)) switchScope();
+    state.mode = scenario.mode;
+    state.objective = scenario.objective;
+    state.algorithm = "dijkstra";
+    buttonGroup("mode-group", "mode", state.mode);
+    buttonGroup("objective-group", "objective", state.objective);
+    buttonGroup("algorithm-group", "algorithm", state.algorithm);
+    setView("map");
+    choosePlace("start", start, { save: false, compute: false });
+    choosePlace("end", end);
   }
 
   function pointFromEvent(event) {
@@ -3835,9 +4303,6 @@ window.YANYUAN = {"snapshot":"2026-12-11","source":"https://www.openstreetmap.or
     const mode = camera.tilt >= .20 ? "3d" : "2d";
     buttonGroup("map-mode", "map-mode", mode);
     $("atlas-street").hidden = mode !== "3d";
-    const caption = state.mode === "car" ? "机动车通行以现场管理为准"
-      : mode === "3d" ? "拖动浏览 · 查看楼体" : "拖动平移 · 滚轮缩放";
-    if ($("map-caption").textContent !== caption) $("map-caption").textContent = caption;
   }
 
   function setMapMode(mode) {
@@ -4049,7 +4514,7 @@ window.YANYUAN = {"snapshot":"2026-12-11","source":"https://www.openstreetmap.or
   });
   $("view-group").addEventListener("click", event => {
     const value = event.target.closest("[data-view]")?.dataset.view;
-    if (!["map", "compare", "street"].includes(value) || value === state.view) return;
+    if (!["lab", "map", "compare", "street"].includes(value) || value === state.view) return;
     cancelFlight();
     setView(value);
   });
@@ -4152,7 +4617,8 @@ window.YANYUAN = {"snapshot":"2026-12-11","source":"https://www.openstreetmap.or
   else setPick("start");
   renderHome();
   resetResult();
-  draw();
+  const lab = window.YanyuanLab.create($("lab"), data, router, algorithms, openExperimentMap);
+  setView("lab");
 })();
 
 </script>

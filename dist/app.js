@@ -69,7 +69,7 @@
     heading.id = `heading-${id}`;
     heading.textContent = spec.name;
     card.setAttribute("aria-labelledby", heading.id);
-    card.querySelector(".algorithm-summary").textContent = spec.summary;
+    heading.title = spec.summary;
     card.querySelector(".algorithm-stats").dataset.stat = id;
     surface.dataset.panel = id;
     surface.setAttribute("aria-label", `${spec.name} 的搜索地图`);
@@ -219,9 +219,7 @@
       button.classList.toggle("is-active", role === candidate);
       button.setAttribute("aria-pressed", String(role === candidate));
     }
-    $("map-status").textContent = !byRole.start && !byRole.end
-      ? "点选地图上的起点和终点"
-      : `地图点选 · ${role === "start" ? "起点" : "终点"}`;
+    $("map-status").textContent = role === "start" ? "点选起点" : "点选终点";
   }
 
   function normalized(value) {
@@ -867,8 +865,11 @@
 
   function setView(view) {
     cancelAnimation();
+    if (state.view === "lab" && view !== "lab") lab.hide();
     state.view = view;
     buttonGroup("view-group", "view", view);
+    $("lab").hidden = view !== "lab";
+    $("controls").hidden = view === "lab";
     $("map-panel").hidden = view !== "map";
     $("comparison").hidden = view !== "compare";
     $("street").hidden = view !== "street";
@@ -885,7 +886,23 @@
     } else {
       state.street?.pause();
     }
+    if (view === "lab") lab.draw();
     requestAnimationFrame(draw);
+  }
+
+  function openExperimentMap(scenario) {
+    const start = placeById.get(scenario.startPlace);
+    const end = placeById.get(scenario.endPlace);
+    if (!placeInScope(start) || !placeInScope(end)) switchScope();
+    state.mode = scenario.mode;
+    state.objective = scenario.objective;
+    state.algorithm = "dijkstra";
+    buttonGroup("mode-group", "mode", state.mode);
+    buttonGroup("objective-group", "objective", state.objective);
+    buttonGroup("algorithm-group", "algorithm", state.algorithm);
+    setView("map");
+    choosePlace("start", start, { save: false, compute: false });
+    choosePlace("end", end);
   }
 
   function pointFromEvent(event) {
@@ -920,9 +937,6 @@
     const mode = camera.tilt >= .20 ? "3d" : "2d";
     buttonGroup("map-mode", "map-mode", mode);
     $("atlas-street").hidden = mode !== "3d";
-    const caption = state.mode === "car" ? "机动车通行以现场管理为准"
-      : mode === "3d" ? "拖动浏览 · 查看楼体" : "拖动平移 · 滚轮缩放";
-    if ($("map-caption").textContent !== caption) $("map-caption").textContent = caption;
   }
 
   function setMapMode(mode) {
@@ -1134,7 +1148,7 @@
   });
   $("view-group").addEventListener("click", event => {
     const value = event.target.closest("[data-view]")?.dataset.view;
-    if (!["map", "compare", "street"].includes(value) || value === state.view) return;
+    if (!["lab", "map", "compare", "street"].includes(value) || value === state.view) return;
     cancelFlight();
     setView(value);
   });
@@ -1237,5 +1251,6 @@
   else setPick("start");
   renderHome();
   resetResult();
-  draw();
+  const lab = window.YanyuanLab.create($("lab"), data, router, algorithms, openExperimentMap);
+  setView("lab");
 })();

@@ -1,0 +1,284 @@
+(() => {
+  "use strict";
+
+  const exact = ["dijkstra", "astar", "bidirectional", "alt"];
+  const order = [...exact, "bfs", "dfs"];
+  const number = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 1 });
+  const integer = new Intl.NumberFormat("zh-CN");
+  const round = value => Number.isFinite(value) ? number.format(value) : "—";
+
+  function create(root, data, router, algorithms, openMap) {
+    const get = id => root.querySelector(`#${id}`);
+    const canvas = get("lab-graph");
+    const tabs = get("lab-cases");
+    const rows = get("lab-rows");
+    const play = get("lab-play");
+    const step = get("lab-step");
+    const range = get("lab-range");
+    const progress = get("lab-progress");
+    const mapButton = get("lab-open-map");
+    const experiments = window.YanyuanExperiments;
+    const cache = new Map();
+    let active, selected, frame, backdrop, playing = 0;
+
+    function getRun(id) {
+      if (!cache.has(id)) cache.set(id, experiments.run(data, router, id));
+      return cache.get(id);
+    }
+
+    function finding(run) {
+      const { scenario, results } = run;
+      const baseline = results.find(item => item.id === "dijkstra");
+      if (scenario.id === "campus") {
+        const weighted = results.filter(item => exact.includes(item.id));
+        if (weighted.some(item => Math.abs(item.cost - baseline.cost) > 1e-6)) return "带权算法的结果不一致，请核对路网和边权。";
+        const fewest = weighted.reduce((a, b) => a.trace.length <= b.trace.length ? a : b);
+        return `同为 ${round(baseline.distance)} 米，展开次数从 Dijkstra 的 ${integer.format(baseline.trace.length)} 次降至 ${algorithms[fewest.id].name} 的 ${integer.format(fewest.trace.length)} 次。`;
+      }
+      if (scenario.id === "hops") {
+        const bfs = results.find(item => item.id === "bfs");
+        return `BFS 走 ${bfs.hops} 段、${round(bfs.distance)} 米。最短距离路线走 ${baseline.hops} 段、${round(baseline.distance)} 米。`;
+      }
+      const shortest = getRun("hops").results.find(item => item.id === "dijkstra");
+      return `最短路线 ${round(shortest.distance)} 米，预计 ${round(shortest.seconds)} 秒。最快路线 ${round(baseline.distance)} 米，预计 ${round(baseline.seconds)} 秒。`;
+    }
+
+    function stop() {
+      if (playing) cancelAnimationFrame(playing);
+      playing = 0;
+    }
+
+    function changeAlgorithm(id) {
+      stop();
+      selected = active.results.find(item => item.id === id);
+      frame = selected.trace.length;
+      for (const row of rows.rows) {
+        const current = row.dataset.algorithm === id;
+        row.dataset.selected = String(current);
+        row.querySelector("button").setAttribute("aria-pressed", String(current));
+      }
+      draw();
+    }
+
+    function choose(id) {
+      stop();
+      active = getRun(id);
+      backdrop = null;
+      const { scenario, results } = active;
+      for (const button of tabs.querySelectorAll("button")) button.setAttribute("aria-pressed", String(button.dataset.case === id));
+      get("lab-case-title").textContent = scenario.title;
+      mapButton.hidden = !scenario.startPlace;
+      const fragment = document.createDocumentFragment();
+      for (const algorithm of order) {
+        const result = results.find(item => item.id === algorithm);
+        const row = document.createElement("tr");
+        row.dataset.algorithm = algorithm;
+        const name = document.createElement("th");
+        name.scope = "row";
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = algorithms[algorithm].name;
+        button.title = algorithms[algorithm].summary;
+        button.addEventListener("click", () => changeAlgorithm(algorithm));
+        name.append(button);
+        row.append(name);
+        for (const value of [round(result.distance), round(result.seconds), result.hops, integer.format(result.trace.length)]) {
+          const cell = document.createElement("td");
+          cell.textContent = value;
+          row.append(cell);
+        }
+        fragment.append(row);
+      }
+      rows.replaceChildren(fragment);
+      get("lab-finding").textContent = finding(active);
+      changeAlgorithm("dijkstra");
+    }
+
+    function projectFor(run, width, height) {
+      const points = new Set([run.startNode, run.endNode]);
+      for (const { trace, path } of run.results) {
+        for (const [node] of trace) points.add(node);
+        for (const node of path) points.add(node);
+      }
+      const world = Array.from(points, index => run.nodes[index].slice(1));
+      const xs = world.map(point => point[0]), ys = world.map(point => point[1]);
+      const west = Math.min(...xs), east = Math.max(...xs), south = Math.min(...ys), north = Math.max(...ys);
+      const margin = run.scenario.labels ? 42 : 22;
+      const scale = Math.min(Math.max(1, width - margin * 2) / Math.max(east - west, 1),
+        Math.max(1, height - margin * 2) / Math.max(north - south, 1));
+      return ([x, y]) => [width / 2 + (x - (west + east) / 2) * scale, height / 2 - (y - (south + north) / 2) * scale];
+    }
+
+    function polyline(ctx, points, project, closed = false) {
+      points.forEach((point, i) => {
+        if (i) ctx.lineTo(...project(point));
+        else ctx.moveTo(...project(point));
+      });
+      if (closed) ctx.closePath();
+    }
+
+    function campusBackdrop(ctx, run, project) {
+      const { graph } = run;
+      ctx.beginPath();
+      polyline(ctx, graph.overviewBoundary, project, true);
+      ctx.fillStyle = "#efdbdd";
+      ctx.fill();
+      for (const [rings, ink] of [[graph.parks, "#dce5c8"], [graph.water, "#b2d3df"], [graph.buildings.map(building => building.ring), "#c6cac1"]]) {
+        ctx.beginPath();
+        for (const ring of rings) polyline(ctx, ring, project, true);
+        ctx.fillStyle = ink;
+        ctx.fill();
+      }
+      ctx.beginPath();
+      for (const index of graph.overviewMapEdges) {
+        const [a, b] = graph.edges[index];
+        polyline(ctx, [graph.nodes[a].slice(1), graph.nodes[b].slice(1)], project);
+      }
+      ctx.strokeStyle = "#fff9ef";
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    }
+
+    function teachingBackdrop(ctx, run, project) {
+      ctx.font = "12px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      for (const [a, b, meters, , , kind] of run.graph.edges) {
+        const [x1, y1] = project(run.nodes[a].slice(1));
+        const [x2, y2] = project(run.nodes[b].slice(1));
+        const theta = Math.atan2(y2 - y1, x2 - x1);
+        const tipX = x1 + (x2 - x1) * .64, tipY = y1 + (y2 - y1) * .64;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.strokeStyle = "#ad9b93";
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(tipX, tipY);
+        ctx.lineTo(tipX - 8 * Math.cos(theta - .43), tipY - 8 * Math.sin(theta - .43));
+        ctx.lineTo(tipX - 8 * Math.cos(theta + .43), tipY - 8 * Math.sin(theta + .43));
+        ctx.fillStyle = "#ad9b93";
+        ctx.fill();
+        ctx.fillStyle = "#645354";
+        ctx.fillText(`${meters} m${kind === "steps" ? " 台阶" : ""}`, (x1 + x2) / 2, (y1 + y2) / 2 - 11);
+      }
+    }
+
+    function makeBackdrop(width, height, ratio) {
+      const project = projectFor(active, width, height);
+      const layer = document.createElement("canvas");
+      layer.width = canvas.width;
+      layer.height = canvas.height;
+      const ctx = layer.getContext("2d");
+      ctx.scale(ratio, ratio);
+      ctx.fillStyle = "#f1eee8";
+      ctx.fillRect(0, 0, width, height);
+      if (active.scenario.labels) teachingBackdrop(ctx, active, project);
+      else campusBackdrop(ctx, active, project);
+      return { layer, project, width, height, ratio };
+    }
+
+    function draw() {
+      if (!selected) return;
+      const limit = selected.trace.length;
+      range.max = limit;
+      range.value = frame;
+      progress.textContent = `${integer.format(frame)} / ${integer.format(limit)}`;
+      play.textContent = playing ? "暂停" : frame < limit ? "继续" : "播放搜索";
+      const width = canvas.clientWidth, height = canvas.clientHeight;
+      if (!width || !height) return;
+      const ratio = Math.min(window.devicePixelRatio || 1, 2);
+      if (!backdrop || backdrop.width !== width || backdrop.height !== height || backdrop.ratio !== ratio) {
+        canvas.width = Math.round(width * ratio);
+        canvas.height = Math.round(height * ratio);
+        backdrop = makeBackdrop(width, height, ratio);
+      }
+      const ctx = canvas.getContext("2d");
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      ctx.drawImage(backdrop.layer, 0, 0, width, height);
+      const { project } = backdrop;
+      const point = index => active.nodes[index].slice(1);
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      for (const side of [0, 1]) {
+        ctx.beginPath();
+        for (let i = 0; i < frame; i++) {
+          const [node, parent, branch] = selected.trace[i];
+          if (parent >= 0 && branch === side) polyline(ctx, [point(parent), point(node)], project);
+        }
+        ctx.strokeStyle = side ? "#927641" : "#47768a";
+        ctx.globalAlpha = .8;
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+      if (frame >= limit) {
+        ctx.beginPath();
+        polyline(ctx, selected.path.map(point), project);
+        ctx.strokeStyle = "#fffcf7";
+        ctx.lineWidth = 7.5;
+        ctx.stroke();
+        ctx.strokeStyle = "#91424d";
+        ctx.lineWidth = 4.5;
+        ctx.stroke();
+      }
+      const labels = active.scenario.labels;
+      const markers = labels ? labels.map((label, index) => [index, label]) : [[active.startNode, "起"], [active.endNode, "终"]];
+      ctx.font = "600 12px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      for (const [node, label] of markers) {
+        const [x, y] = project(point(node));
+        const endpoint = node === active.startNode || node === active.endNode;
+        ctx.beginPath();
+        ctx.arc(x, y, labels ? 14 : 10, 0, Math.PI * 2);
+        ctx.fillStyle = endpoint ? "#742f3c" : "#fffcf7";
+        ctx.fill();
+        ctx.strokeStyle = endpoint ? "#fffcf7" : "#917d73";
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        ctx.fillStyle = endpoint ? "#ffffff" : "#4e3c40";
+        ctx.fillText(label, x, y);
+      }
+    }
+
+    function toggle() {
+      if (playing) { stop(); draw(); return; }
+      const limit = selected.trace.length;
+      if (!limit) return;
+      if (frame >= limit) frame = 0;
+      const start = frame;
+      const begin = performance.now();
+      const interval = active.scenario.labels ? 750 : Math.max(9, 4200 / limit);
+      function advance(now) {
+        frame = Math.min(limit, start + Math.floor((now - begin) / interval));
+        playing = frame < limit ? requestAnimationFrame(advance) : 0;
+        draw();
+      }
+      playing = requestAnimationFrame(advance);
+      draw();
+    }
+
+    for (const scenario of experiments.cases) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.case = scenario.id;
+      button.textContent = scenario.label;
+      button.addEventListener("click", () => choose(scenario.id));
+      tabs.append(button);
+    }
+    play.addEventListener("click", toggle);
+    step.addEventListener("click", () => {
+      stop();
+      frame = frame >= selected.trace.length ? 1 : frame + 1;
+      draw();
+    });
+    range.addEventListener("input", () => { stop(); frame = Number(range.value); draw(); });
+    mapButton.addEventListener("click", () => openMap(active.scenario));
+    if (typeof ResizeObserver !== "undefined") new ResizeObserver(draw).observe(canvas);
+    choose(experiments.cases[0].id);
+    return { draw, hide() { stop(); } };
+  }
+
+  window.YanyuanLab = { create };
+})();
