@@ -16,7 +16,7 @@
   const cases = [
     {
       id: "campus",
-      label: "燕园同图对照",
+      label: "校园寻路",
       title: "35 楼 → 第二教学楼",
       objective: "distance",
       mode: "walk",
@@ -25,16 +25,16 @@
     },
     {
       id: "hops",
-      label: "路段数与距离",
-      title: "走的路段少，路线就短吗？",
+      label: "路段与距离",
+      title: "路段少，距离就短吗？",
       objective: "distance",
       mode: "walk",
       labels
     },
     {
       id: "time",
-      label: "距离与用时",
-      title: "最短的路一定最快吗？",
+      label: "距离与时间",
+      title: "路程短，用时就少吗？",
       objective: "time",
       mode: "walk",
       labels

@@ -33,17 +33,16 @@
   </header>
 
   <main id="workspace" class="workspace">
-    <section id="lab" class="lab" aria-labelledby="lab-title">
+    <section id="lab" class="lab" aria-label="图搜索实验">
       <header class="lab-header">
-        <h2 id="lab-title">校园路网中的图搜索</h2>
-        <a class="lab-source" href="https://github.com/MUFC1827/PKU_Route#readme" target="_blank" rel="noopener noreferrer">源码与复现</a>
+        <div id="lab-cases" class="lab-cases" role="group" aria-label="选择实验"></div>
+        <a class="lab-source" href="https://github.com/MUFC1827/PKU_Route#readme" target="_blank" rel="noopener noreferrer">源码</a>
       </header>
-      <div id="lab-cases" class="lab-cases" role="group" aria-label="选择实验"></div>
       <div class="lab-board">
         <section class="lab-visual" aria-labelledby="lab-case-title">
           <header class="lab-case-head">
             <h3 id="lab-case-title"></h3>
-            <button type="button" id="lab-open-map" class="outline-button">在地图中打开</button>
+            <button type="button" id="lab-open-map" class="outline-button">查看地图</button>
           </header>
           <div class="lab-plot">
             <canvas id="lab-graph" role="img" aria-label="当前实验的路网及搜索轨迹"></canvas>
@@ -51,7 +50,7 @@
           </div>
           <div class="lab-trace"><strong id="trace-method"></strong><span id="trace-state"></span></div>
           <div class="lab-playback">
-            <button type="button" class="primary-button" id="lab-play">播放搜索</button>
+            <button type="button" class="primary-button" id="lab-play">播放</button>
             <button type="button" class="outline-button" id="lab-step">单步</button>
             <input type="range" id="lab-range" min="0" max="0" value="0" aria-label="实验搜索进度">
             <output id="lab-progress" for="lab-range"></output>
@@ -59,7 +58,7 @@
         </section>
         <section class="lab-results" aria-labelledby="lab-results-title">
           <header class="lab-case-head">
-            <h3 id="lab-results-title">算法结果</h3>
+            <h3 id="lab-results-title">六种算法</h3>
             <span id="lab-check"></span>
           </header>
           <div id="road-editor" hidden>
@@ -113,7 +112,7 @@
           <span class="endpoint-marker" aria-hidden="true"></span>
           <div class="endpoint-field">
             <label for="start-input">起点</label>
-            <input id="start-input" type="text" placeholder="如 35 楼，也可直接点地图" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="start-list">
+            <input id="start-input" type="text" placeholder="搜索或点图选取" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="start-list">
             <div class="suggestion-list" id="start-list" role="listbox" aria-label="起点搜索建议" hidden></div>
           </div>
           <button type="button" class="pick-button" id="pick-start" title="在地图选择起点" aria-label="在地图选择起点" aria-pressed="false"><span class="crosshair" aria-hidden="true"></span></button>
@@ -122,7 +121,7 @@
           <span class="endpoint-marker" aria-hidden="true"></span>
           <div class="endpoint-field">
             <label for="end-input">终点</label>
-            <input id="end-input" type="text" placeholder="如 二教、图书馆" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="end-list">
+            <input id="end-input" type="text" placeholder="搜索或点图选取" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="end-list">
             <div class="suggestion-list" id="end-list" role="listbox" aria-label="终点搜索建议" hidden></div>
           </div>
           <button type="button" class="pick-button" id="pick-end" title="在地图选择终点" aria-label="在地图选择终点" aria-pressed="false"><span class="crosshair" aria-hidden="true"></span></button>

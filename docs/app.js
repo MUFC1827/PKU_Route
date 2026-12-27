@@ -190,9 +190,9 @@
 
   function renderHome() {
     const canUseHome = state.home && placeInScope(state.home);
-    $("home-label").textContent = state.home ? `常用起点 · ${state.home.name}` : "常用起点";
+    $("home-label").textContent = state.home?.name ?? "";
     $("home-clear").hidden = !state.home;
-    $("home-star").textContent = state.home ? "使用常用起点" : "记住起点";
+    $("home-star").textContent = state.home ? "从这里出发" : "记住起点";
     $("home-star").disabled = state.home ? !canUseHome : !byRole.start?.place;
     $("home-star").title = state.home && !canUseHome ? "切回北京大学总览使用常用起点" : "";
   }
@@ -264,7 +264,7 @@
     if (!items.length) {
       const empty = document.createElement("p");
       empty.className = "empty-suggestions";
-      empty.textContent = "没有这个名称，仍可直接在地图上点选。";
+      empty.textContent = "未找到地点，可在地图上选点。";
       list.append(empty);
     }
     list.hidden = false;
@@ -347,8 +347,8 @@
     for (const id of ["replay", "step", "scrub"]) $(id).disabled = false;
     say(success ? "" : `当前${modeNames[state.mode]}路网中，两点之间没有连通路线。`, !success);
     const notes = [];
-    if (Math.max(start.distance, end.distance) >= 8) notes.push("楼宇终点接到附近可用道路");
-    if (state.mode === "car") notes.push("校内驾驶需要遵守车证和现场通行规则");
+    if (Math.max(start.distance, end.distance) >= 8) notes.push("已吸附至附近道路");
+    if (state.mode === "car") notes.push("校内通行以现场规定为准");
     $("result-detail").dataset.notes = notes.join(" · ");
     updateStreet();
     if (state.view === "map" && $("algorithm-details").open) playSearch(true);

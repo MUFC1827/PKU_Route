@@ -16,9 +16,10 @@
     return MODE_BITS[mode];
   }
 
-  function speed(mode, highway) {
+  function travelSeconds(meters, mode, highway) {
     const table = SPEEDS[mode];
-    return Object.hasOwn(table, highway) ? table[highway] : table.default;
+    const speed = Object.hasOwn(table, highway) ? table[highway] : table.default;
+    return meters / speed;
   }
 
   function snap(data, x, y, mode) {
@@ -76,7 +77,7 @@
     const weights = data.edges.map(([a, b, meters, maskAB, maskBA, highway], edge) => {
       if (!((maskAB | maskBA) & bit)) return undefined;
       if (!Number.isFinite(meters) || meters < 0) throw new RangeError("Invalid nonnegative edge length");
-      const seconds = meters / speed(mode, highway);
+      const seconds = travelSeconds(meters, mode, highway);
       const cost = objective === "time" ? seconds : meters;
       const [, ax, ay] = data.nodes[a];
       const [, bx, by] = data.nodes[b];
@@ -523,7 +524,7 @@
     };
   }
 
-  const api = { snap, snapPlace, compute, prepare };
+  const api = { snap, snapPlace, compute, prepare, travelSeconds };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.YanyuanRouting = api;
 })(globalThis);

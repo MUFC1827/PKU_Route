@@ -36,15 +36,14 @@
       const { scenario, results } = run;
       const baseline = results.find(item => item.id === "dijkstra");
       if (scenario.id === "campus") {
-        const weighted = results.filter(item => exact.includes(item.id));
-        const fewest = weighted.reduce((a, b) => a.trace.length <= b.trace.length ? a : b);
-        const saved = 100 * (1 - fewest.trace.length / baseline.trace.length);
-        return `同为 ${round(baseline.distance)} 米，${algorithms[fewest.id].name} 比 Dijkstra 少展开 ${round(saved)}%。`;
+        const landmark = results.find(item => item.id === "alt");
+        const saved = 100 * (1 - landmark.trace.length / baseline.trace.length);
+        return `最短路 ${round(baseline.distance)} 米。地标 A* 比 Dijkstra 少展开 ${round(saved)}%。`;
       }
       if (scenario.id === "hops") {
         const bfs = results.find(item => item.id === "bfs");
-        if (bfs.distance === baseline.distance) return `直达路 ${round(bfs.distance)} 米，同时满足最少路段与最短距离。`;
-        return `BFS 走 ${bfs.hops} 段、${round(bfs.distance)} 米。最短路线走 ${baseline.hops} 段，少走 ${round(bfs.distance - baseline.distance)} 米。`;
+        if (bfs.distance === baseline.distance) return `直达路 ${round(bfs.distance)} 米，路段最少、距离最短。`;
+        return `BFS 少走 ${baseline.hops - bfs.hops} 段，却多走 ${round(bfs.distance - baseline.distance)} 米。`;
       }
       const shortest = getRun("hops").results.find(item => item.id === "dijkstra");
       if (shortest.seconds === baseline.seconds) return `直达路同时最短、最快，预计 ${round(baseline.seconds)} 秒。`;
@@ -82,7 +81,7 @@
       get("direct-value").textContent = direct.value + " 米";
       const weighted = results.filter(item => exact.includes(item.id));
       const agree = weighted.every(item => Math.abs(item.cost - weighted[0].cost) <= 1e-6);
-      get("lab-check").textContent = agree ? "四种带权算法代价一致" : "带权结果有差异";
+      get("lab-check").textContent = agree ? "带权最优值一致" : "带权结果有差异";
       const maxExpanded = Math.max(...results.map(result => result.trace.length));
       const fragment = document.createDocumentFragment();
       for (const algorithm of order) {
@@ -180,9 +179,12 @@
         ctx.fill();
         ctx.fillStyle = "#645354";
         const vertical = Math.abs(x2 - x1) < 1;
-        const label = kind === "steps" ? `${meters} m 台阶` : `${meters} m`;
-        const textX = (x1 + x2) / 2 + (vertical ? 26 : 0);
-        const textY = (y1 + y2) / 2 + (kind === "steps" ? 26 : -14);
+        const unit = run.scenario.objective === "time" ? "s" : "m";
+        const value = unit === "s" ? round(router.travelSeconds(meters, run.mode, kind)) : meters;
+        const label = `${value} ${unit}${kind === "steps" ? " 台阶" : ""}`;
+        const diagonal = !vertical && y1 !== y2;
+        const textX = (x1 + x2) / 2 + (vertical ? 26 : diagonal && kind !== "steps" ? 18 : 0);
+        const textY = (y1 + y2) / 2 + (kind === "steps" ? 31 : -14);
         ctx.lineWidth = 4;
         ctx.strokeStyle = "#f1eee8";
         ctx.strokeText(label, textX, textY);
@@ -219,7 +221,7 @@
       range.max = limit;
       range.value = frame;
       progress.textContent = `${integer.format(frame)} / ${integer.format(limit)}`;
-      play.textContent = playing ? "暂停" : frame < limit ? "继续" : "播放搜索";
+      play.textContent = playing ? "暂停" : frame < limit ? "继续" : "播放";
       const width = canvas.clientWidth, height = canvas.clientHeight;
       if (!width || !height) return;
       const ratio = Math.min(window.devicePixelRatio || 1, 2);

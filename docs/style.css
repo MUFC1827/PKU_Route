@@ -161,24 +161,23 @@ h1, h2, h3, p { margin: 0; }
 }
 
 .lab {
-  width: min(100%, 1460px);
+  width: min(100%, 1520px);
   margin: 0 auto;
-  padding: 34px clamp(18px, 4vw, 64px) 38px;
+  padding: clamp(16px, 3.5vh, 40px) clamp(16px, 4vw, 64px) 24px;
 }
 
 .lab-header, .lab-case-head, .lab-playback { display: flex; gap: 16px; justify-content: space-between; }
-.lab-header { align-items: center; margin-bottom: 18px; }
-.lab-header h2 { font: 700 clamp(26px, 3vw, 39px)/1.18 "Songti SC", SimSun, serif; color: var(--route-deep); }
-.lab-source { flex: 0 0 auto; color: var(--route-deep); font-size: 13px; text-underline-offset: 4px; }
-.lab-cases { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 15px; }
-.lab-cases button { background: var(--card); border: 1px solid var(--line); border-radius: 7px; padding: 8px 13px; color: var(--ink); min-height: 37px; }
-.lab-cases button[aria-pressed="true"] { color: white; background: var(--route-deep); border-color: var(--route-deep); }
-.lab-board { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(390px, .85fr); gap: 14px; }
+.lab-header { align-items: center; margin-bottom: 15px; border-bottom: 1px solid #d7cfc7; }
+.lab-source { flex: 0 0 auto; color: var(--route-deep); font-size: 14px; text-underline-offset: 4px; }
+.lab-cases { display: flex; flex-wrap: wrap; gap: clamp(14px, 2.5vw, 36px); }
+.lab-cases button { background: none; border: 0; border-bottom: 3px solid transparent; padding: 8px 0 11px; color: var(--muted); min-height: 43px; font-size: 16px; }
+.lab-cases button[aria-pressed="true"] { color: var(--route-deep); font-weight: 700; border-color: var(--route); }
+.lab-board { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(405px, .85fr); gap: 16px; }
 .lab-visual, .lab-results { min-width: 0; background: var(--card); border: 1px solid var(--line); border-radius: 11px; overflow: hidden; }
-.lab-case-head { min-height: 57px; align-items: center; padding: 12px 15px; }
-.lab-case-head h3, .lab-results h3 { font-size: 18px; line-height: 1.25; }
+.lab-case-head { min-height: 64px; align-items: center; padding: 13px 18px; }
+.lab-case-head h3, .lab-results h3 { font-size: 20px; line-height: 1.25; }
 #lab-open-map { flex: 0 0 auto; }
-.lab-plot { position: relative; height: clamp(302px, 42vh, 468px); border-block: 1px solid var(--line); }
+.lab-plot { position: relative; height: clamp(300px, calc(100dvh - 404px), 535px); border-block: 1px solid var(--line); }
 #lab-graph { display: block; width: 100%; height: 100%; }
 .lab-legend { pointer-events: none; position: absolute; right: 10px; bottom: 10px; display: flex; flex-wrap: wrap; gap: 10px; background: #fffdf7ed; border: 1px solid var(--line); border-radius: 5px; padding: 5px 7px; font-size: 11px; }
 .lab-legend i { display: inline-block; width: 12px; height: 2px; margin-right: 4px; vertical-align: middle; background: #47768a; }
@@ -191,37 +190,38 @@ h1, h2, h3, p { margin: 0; }
 .lab-playback button { flex: 0 0 auto; }
 .lab-playback input { flex: 1 1 auto; min-width: 0; accent-color: var(--route); }
 .lab-playback output { flex: 0 0 auto; min-width: 56px; color: var(--muted); font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; }
-.lab-results { padding: 0 16px 14px; }
+.lab-results { padding: 0 18px 18px; display: flex; flex-direction: column; }
+.lab-table-wrap { flex: 1; }
 .lab-results header { padding-inline: 0; }
 #lab-check { font-size: 12px; color: #386653; }
 #road-editor { margin: 0 0 10px; padding: 7px 10px; background: var(--soft); border-radius: 7px; font-size: 13px; }
 #direct-value { display: inline-block; min-width: 46px; font-variant-numeric: tabular-nums; }
 #direct-length { min-width: 60px; flex: 1; accent-color: var(--route); }
-.lab-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
-.lab-table th, .lab-table td { padding: 8px 5px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
-.lab-table thead th { color: var(--muted); font-size: 11px; font-weight: 600; }
+.lab-table { height: 100%; width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.lab-table th, .lab-table td { padding: 9px 5px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+.lab-table thead th { color: var(--muted); font-size: 12px; font-weight: 600; }
 .lab-table th:first-child { text-align: left; width: 30%; }
 .lab-table th:last-child { width: 20%; }
 .lab-table tbody tr { cursor: pointer; }
 .lab-table tbody tr:hover { background: var(--soft); }
-.lab-expanded { background: linear-gradient(to right, #9b4c5b 0 var(--share), #e8dcd7 var(--share) 100%) left 5px bottom 4px / calc(100% - 10px) 3px no-repeat; }
+.lab-expanded { background: linear-gradient(to right, #9b4c5b 0 var(--share), #e8dcd7 var(--share) 100%) left 5px bottom 6px / calc(100% - 10px) 4px no-repeat; }
 .lab-table tr[data-selected="true"] { background: var(--tint); }
 .lab-table button { padding: 3px 0; min-height: 24px; border: 0; background: transparent; color: var(--route-deep); text-align: left; font-size: inherit; font-weight: 650; white-space: normal; }
 .lab-table button:hover { text-decoration: underline; }
-.lab-finding { border-inline-start: 3px solid var(--route); margin-top: 15px; padding: 6px 9px; font-size: 14px; line-height: 1.65; }
+.lab-finding { margin-top: 16px; padding: 12px 13px; border-radius: 6px; color: var(--route-deep); background: #f7eeeb; font-size: 14px; line-height: 1.55; }
 
 @media (max-width: 900px) {
   .lab-board { grid-template-columns: 1fr; }
-  .lab-header { align-items: flex-start; }
+  .lab-table { height: auto; }
 }
 
 @media (max-width: 540px) {
   .lab { padding: 18px 12px 20px; }
-  .lab-header { flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
-  .lab-header h2 { font-size: 23px; }
+  .lab-header { gap: 6px; margin-bottom: 12px; }
+  .lab-case-head h3, .lab-results h3 { font-size: 16px; }
   .lab-source { font-size: 12px; }
-  .lab-cases { gap: 5px; }
-  .lab-cases button { flex: 1 1 106px; padding-inline: 5px; font-size: 12px; }
+  .lab-cases { gap: 12px; }
+  .lab-cases button { padding-inline: 0; font-size: 13px; }
   .lab-plot { height: 300px; }
   .lab-case-head, .lab-results { padding-inline: 10px; }
   .lab-case-head { gap: 5px; }
