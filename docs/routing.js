@@ -47,6 +47,17 @@
     return best;
   }
 
+  function snapPlace(data, place, mode) {
+    const anchors = place.anchors?.length ? place.anchors : [place.position];
+    let nearest = null;
+    for (const [x, y] of anchors) {
+      const point = snap(data, x, y, mode);
+      if (point && (!nearest || point.distance < nearest.distance)) nearest = point;
+    }
+    const limit = mode === "car" ? 62 : 42;
+    return nearest && nearest.distance <= limit ? nearest : null;
+  }
+
   function makeArc(from, to, meters, seconds, edge, objective) {
     return { from, to, meters, seconds, edge, cost: objective === "time" ? seconds : meters };
   }
@@ -83,8 +94,6 @@
       }
       return { meters, seconds, cost, ab: Boolean(maskAB & bit), ba: Boolean(maskBA & bit) };
     });
-    // The minimum cost-to-chord ratio is a valid geometric lower bound,
-    // including when the input weights are rounded or differ from geometry.
     const lowerBound = Number.isFinite(heuristicScale) ? heuristicScale * (1 - 1e-12) : 0;
     const base = { forward, reverse, weights, lowerBound, landmarks: null };
     cache.set(key, base);
@@ -132,7 +141,6 @@
       reverse.push([]);
     }
 
-    // Preserve the cached adjacency. Copy only the lists touching split edges.
     for (const [edge, points] of splits) {
       const weights = base.weights[edge];
       if (!weights) continue;
@@ -324,7 +332,6 @@
       const [a, b] = data.edges[split.edge];
       const first = split.t * weights.cost;
       const last = (1 - split.t) * weights.cost;
-      // Apply the arc's own direction when reaching or leaving a snap point.
       return [
         Math.min(weights.ab ? from[a] + first : Infinity, weights.ba ? from[b] + last : Infinity),
         Math.min(weights.ab ? last + to[b] : Infinity, weights.ba ? first + to[a] : Infinity)
@@ -332,10 +339,8 @@
     }
 
     function rowBound(fromNode, toNode, fromTarget, toTarget) {
-      // Either case proves that this node cannot reach the destination.
       if ((fromNode !== Infinity && fromTarget === Infinity) ||
           (toTarget !== Infinity && toNode === Infinity)) return Infinity;
-      // Directed triangle inequalities, evaluated only when both terms exist.
       const fromBound = fromNode === Infinity ? 0 : fromTarget - fromNode;
       const toBound = toTarget === Infinity ? 0 : toNode - toTarget;
       return Math.max(fromBound, toBound);
@@ -347,7 +352,6 @@
       const splitDistances = Array.from(graph.virtual.keys(), node => distancesAt(node, from, to));
       return { from, to, fromTarget, toTarget, splitDistances, strength: rowBound(fromSource, toSource, fromTarget, toTarget) };
     });
-    // The most informative landmarks for this pair keep lookup work low.
     rows.sort((a, b) => b.strength - a.strength);
     const active = rows.slice(0, 3);
     const cached = new Float64Array(graph.nodes.length).fill(-1);
@@ -464,7 +468,6 @@
     for (;;) {
       const front = nextLabel(searches[0]);
       const back = nextLabel(searches[1]);
-      // Meeting once only gives an upper bound on the optimum.
       if (!front || !back || front.cost + back.cost >= upperBound) break;
       const side = front.cost <= back.cost ? 0 : 1;
       const search = searches[side];
@@ -520,7 +523,7 @@
     };
   }
 
-  const api = { snap, compute, prepare };
+  const api = { snap, snapPlace, compute, prepare };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.YanyuanRouting = api;
 })(globalThis);

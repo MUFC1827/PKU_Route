@@ -17,7 +17,7 @@
     {
       id: "campus",
       label: "燕园同图对照",
-      title: "35楼到第二教学楼",
+      title: "35 楼 → 第二教学楼",
       objective: "distance",
       mode: "walk",
       startPlace: "dorm-35",
@@ -34,7 +34,7 @@
     {
       id: "time",
       label: "距离与用时",
-      title: "最近的路一定最快吗？",
+      title: "最短的路一定最快吗？",
       objective: "time",
       mode: "walk",
       labels
@@ -44,28 +44,35 @@
   function campusEndpoint(data, router, id, mode) {
     const place = data.places.find(candidate => candidate.id === id);
     if (!place) throw new RangeError("Experiment place not found: " + id);
-    const points = place.anchors?.length ? place.anchors : [place.position];
-    let best = null;
-    for (const [x, y] of points) {
-      const snapped = router.snap(data, x, y, mode);
-      if (snapped && (!best || snapped.distance < best.distance)) best = snapped;
-    }
-    if (!best || best.distance > 42) throw new RangeError("Experiment place has no nearby walkable edge: " + id);
+    const best = router.snapPlace(data, place, mode);
+    if (!best) throw new RangeError("Experiment place has no nearby walkable edge: " + id);
     return best;
   }
 
-  function run(data, router, id) {
+  const directEdge = smallGraph.edges.findIndex(([from, to]) => from === 0 && to === 4);
+  const defaultLength = smallGraph.edges[directEdge][2];
+
+  function withDirectRoad(meters) {
+    if (!Number.isFinite(meters) || meters <= 0) throw new RangeError("Invalid direct road length");
+    if (meters === defaultLength) return smallGraph;
+    const edges = smallGraph.edges.slice();
+    edges[directEdge] = edges[directEdge].slice();
+    edges[directEdge][2] = meters;
+    return { nodes: smallGraph.nodes, edges };
+  }
+
+  function run(data, router, id, meters = defaultLength) {
     const scenario = cases.find(item => item.id === id);
     if (!scenario) throw new RangeError("Unknown routing experiment: " + id);
     const { mode, objective, startPlace, endPlace } = scenario;
-    const graph = startPlace ? data : smallGraph;
+    const graph = startPlace ? data : withDirectRoad(meters);
     const [start, end] = startPlace
       ? [startPlace, endPlace].map(place => campusEndpoint(data, router, place, mode))
       : [{ node: 0 }, { node: 4 }];
     return { scenario, graph, start, end, ...router.compute(graph, { start, end, mode, objective }) };
   }
 
-  const experiments = { cases, smallGraph, run };
+  const experiments = { cases, smallGraph, defaultLength, run };
   if (typeof module === "object" && module.exports) module.exports = experiments;
   else root.YanyuanExperiments = experiments;
 })(globalThis);

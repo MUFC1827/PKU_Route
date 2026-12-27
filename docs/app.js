@@ -288,14 +288,9 @@
   }
 
   function resolve(endpoint) {
-    const anchors = endpoint.place?.anchors ?? [endpoint.point];
-    let best = null;
-    for (const [x, y] of anchors) {
-      const candidate = router.snap(data, x, y, state.mode);
-      if (candidate && (!best || candidate.distance < best.distance)) best = candidate;
-    }
-    const threshold = endpoint.place ? (state.mode === "car" ? 62 : 42) : 48;
-    return best?.distance <= threshold ? best : null;
+    if (endpoint.place) return router.snapPlace(data, endpoint.place, state.mode);
+    const nearest = router.snap(data, ...endpoint.point, state.mode);
+    return nearest && nearest.distance <= 48 ? nearest : null;
   }
 
   function cancelAnimation() {
@@ -320,7 +315,6 @@
     for (const id of ["replay", "step", "scrub"]) $(id).disabled = true;
     $("progress").textContent = "";
     if (state.view === "street") updateStreet();
-    $("view-group").querySelector('[data-view="compare"]').disabled = true;
     if (state.view === "compare") setView("map");
     draw();
   }
@@ -351,7 +345,6 @@
     const success = Number.isFinite(result.cost);
     $("result").hidden = false;
     for (const id of ["replay", "step", "scrub"]) $(id).disabled = false;
-    $("view-group").querySelector('[data-view="compare"]').disabled = false;
     say(success ? "" : `当前${modeNames[state.mode]}路网中，两点之间没有连通路线。`, !success);
     const notes = [];
     if (Math.max(start.distance, end.distance) >= 8) notes.push("楼宇终点接到附近可用道路");
@@ -743,7 +736,6 @@
     const count = result ? shownFrame(result) : 0;
     const showTrace = fit || $("algorithm-details").open;
     const previous = !fit && baseLayers.get(surface);
-    // Raster reuse is limited to a pure 2D translation at unchanged scale.
     const sameFlatScale = previous && previous.scope === state.scope && !previous.layer.tilt && !p.tilt && previous.layer.scale === p.scale
       && previous.ratio === ratio && previous.mode === state.mode && previous.width === p.width && previous.height === p.height;
     const overscan = !fit && !p.tilt ? Math.ceil(Math.min(p.width, p.height) * .16 * ratio) / ratio : 0;
@@ -890,17 +882,18 @@
     requestAnimationFrame(draw);
   }
 
-  function openExperimentMap(scenario) {
+  function openExperimentMap(scenario, algorithm = "dijkstra") {
     const start = placeById.get(scenario.startPlace);
     const end = placeById.get(scenario.endPlace);
     if (!placeInScope(start) || !placeInScope(end)) switchScope();
     state.mode = scenario.mode;
     state.objective = scenario.objective;
-    state.algorithm = "dijkstra";
+    state.algorithm = algorithm;
     buttonGroup("mode-group", "mode", state.mode);
     buttonGroup("objective-group", "objective", state.objective);
     buttonGroup("algorithm-group", "algorithm", state.algorithm);
     setView("map");
+    fitScope();
     choosePlace("start", start, { save: false, compute: false });
     choosePlace("end", end);
   }
@@ -1150,6 +1143,10 @@
     const value = event.target.closest("[data-view]")?.dataset.view;
     if (!["lab", "map", "compare", "street"].includes(value) || value === state.view) return;
     cancelFlight();
+    if (value === "compare" && !state.computed) {
+      openExperimentMap(window.YanyuanExperiments.cases[0]);
+      if (!state.computed) return;
+    }
     setView(value);
   });
   $("comparison-filter").addEventListener("click", event => {

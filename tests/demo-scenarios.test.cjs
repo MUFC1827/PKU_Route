@@ -3,12 +3,12 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
-const router = require("../dist/routing.js");
-const experiments = require("../dist/experiments.js");
+const router = require("../docs/routing.js");
+const experiments = require("../docs/experiments.js");
 
 const exactIds = new Set(["dijkstra", "astar", "bidirectional", "alt"]);
 const sandbox = { window: {} };
-const dataFile = path.join(__dirname, "../dist/data.js");
+const dataFile = path.join(__dirname, "../docs/data.js");
 vm.runInNewContext(fs.readFileSync(dataFile, "utf8"), sandbox, { filename: dataFile });
 const campus = sandbox.window.YANYUAN;
 
@@ -16,8 +16,6 @@ function equalCost(actual, expected) {
   assert.ok(Math.abs(actual - expected) < 1e-6, `${actual} differs from ${expected}`);
 }
 
-// Independently enumerate the simple routes on the five-node teaching
-// graph, without reusing any priority queue, search trace, or engine costs.
 function enumerateRoutes(graph, start, end) {
   function visit(route, distance, seconds) {
     const node = route.at(-1);
@@ -54,7 +52,7 @@ test("the two teaching objectives share one graph and switch the exact optimum",
   assert.deepEqual(distance.results[0].path, [0, 3, 4]);
   assert.deepEqual(time.results[0].path, [0, 4]);
   const browser = {};
-  const browserFile = path.join(__dirname, "../dist/experiments.js");
+  const browserFile = path.join(__dirname, "../docs/experiments.js");
   vm.runInNewContext(fs.readFileSync(browserFile, "utf8"), browser, { filename: browserFile });
   const browserCases = browser.YanyuanExperiments;
   assert.deepEqual(Array.from(browserCases.cases, scenario => scenario.id), ["campus", "hops", "time"]);
@@ -71,6 +69,22 @@ test("the teaching graph separates fewest edges, first feasible, and shortest di
   assert.deepEqual([dfs.path, dfs.distance], [[0, 1, 2, 4], 124]);
   assert.equal(example.results[0].distance, 80);
   assert.ok(bfs.distance > example.results[0].distance && dfs.distance > bfs.distance);
+});
+
+test("varying the direct road switches both optima without changing the original example", () => {
+  for (const meters of [70, 79, 80, 81, 105, 123, 124, 125, 145]) {
+    for (const id of ["hops", "time"]) {
+      const run = experiments.run(campus, router, id, meters);
+      const alternatives = enumerateRoutes(run.graph, run.startNode, run.endNode);
+      const expected = Math.min(...alternatives.map(path => id === "time" ? path.seconds : path.distance));
+      for (const result of run.results) {
+        if (exactIds.has(result.id)) equalCost(result.cost, expected);
+        if (result.id === "bfs") assert.equal(result.distance, meters);
+      }
+    }
+  }
+  assert.equal(experiments.run(campus, router, "hops").results.find(row => row.id === "bfs").distance, 105);
+  assert.throws(() => experiments.run(campus, router, "time", -5), RangeError);
 });
 
 test("the campus comparison uses one snapped request and records distinct expansion counts", () => {

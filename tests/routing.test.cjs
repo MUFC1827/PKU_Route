@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { compute, prepare, snap } = require("../dist/routing.js");
+const { compute, prepare, snap } = require("../docs/routing.js");
 const exactIds = new Set(["dijkstra", "astar", "bidirectional", "alt"]);
 
 function network(coordinates, edges) {
@@ -202,8 +202,6 @@ function isLegal(data, result, bit, source, target) {
   close(result.distance, meters);
 }
 
-// This reference scans every node for the next distance, without sharing the
-// heap, prepared graph, heuristic, path reconstruction, or stopping condition.
 function fullScanDistance(data, bit, source, target) {
   const distance = data.nodes.map(() => Infinity);
   const visited = new Set();

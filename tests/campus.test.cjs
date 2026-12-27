@@ -3,10 +3,10 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
-const { compute, snap } = require("../dist/routing.js");
+const { compute, snap } = require("../docs/routing.js");
 
 const sandbox = { window: {} };
-const dataFile = path.join(__dirname, "../dist/data.js");
+const dataFile = path.join(__dirname, "../docs/data.js");
 vm.runInNewContext(fs.readFileSync(dataFile, "utf8"), sandbox, { filename: dataFile, timeout: 2_000 });
 const campus = sandbox.window.YANYUAN;
 const modes = [
@@ -266,8 +266,6 @@ function reachability(source, bit) {
 }
 
 test("handles real disconnected components and mode-dependent reachability", () => {
-  // These are graph-node fixtures. Landmark routing may instead snap to a
-  // different nearby edge that permits travel in the selected mode.
   const eastGate = osmNode("2748949454");
   const detached = osmNode("1295880136");
   const pedestrianConnection = osmNode("1293134717");

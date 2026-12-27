@@ -5,11 +5,12 @@ const os = require("node:os");
 const path = require("node:path");
 const vm = require("node:vm");
 const { performance } = require("node:perf_hooks");
-const { compute, prepare, snap } = require("../dist/routing.js");
-const { cases, run } = require("../dist/experiments.js");
+const router = require("../docs/routing.js");
+const { compute, prepare } = router;
+const { cases, run } = require("../docs/experiments.js");
 
 const sandbox = { window: {} };
-const file = path.join(__dirname, "../dist/data.js");
+const file = path.join(__dirname, "../docs/data.js");
 const bundledData = fs.readFileSync(file);
 vm.runInNewContext(bundledData.toString("utf8"), sandbox, { filename: file, timeout: 2_000 });
 const campus = sandbox.window.YANYUAN;
@@ -37,20 +38,16 @@ const costTolerance = 1e-6;
 function bestAnchor(id, mode) {
   const place = campus.places.find(item => item.id === id);
   assert.ok(place, id);
-  const anchors = place.anchors.length ? place.anchors : [place.position];
-  return anchors.map(([x, y]) => snap(campus, x, y, mode))
-    .filter(Boolean)
-    .sort((a, b) => a.distance - b.distance)[0];
+  return router.snapPlace(campus, place, mode);
 }
 
 const workload = [];
 let snapBlocked = 0;
 for (const mode of modes) {
-  const limit = mode === "car" ? 62 : 42;
   for (const [origin, destination] of routes) {
     const a = bestAnchor(origin, mode);
     const b = bestAnchor(destination, mode);
-    if (!a || !b || a.distance > limit || b.distance > limit) {
+    if (!a || !b) {
       snapBlocked += 4;
       continue;
     }
@@ -83,8 +80,6 @@ function verify(query, results) {
   }
 }
 
-// Prime the JavaScript implementation but use new dataset identities for
-// every cold measurement. Geometry data itself is loaded once from disk.
 for (const mode of modes) {
   for (const objective of objectives) prepare(campus, { mode, objective });
 }
@@ -126,7 +121,6 @@ const observations = workload.map(query => ({
   metrics: Object.fromEntries(algorithms.map(id => [id, { expanded: 0, elapsed: [] }]))
 }));
 for (let round = 0; round < repetitions; round += 1) {
-  // Rotate execution order to reduce systematic first/last timing effects.
   const offset = round % algorithms.length;
   const order = [...algorithms.slice(offset), ...algorithms.slice(0, offset)];
   for (const { query, metrics } of observations) {
@@ -175,7 +169,7 @@ const teaching = cases.map(({ id, title, objective }) => ({
   id,
   title,
   objective,
-  algorithms: run(campus, { compute, snap }, id).results.map(({ id, distance, seconds, cost, hops, trace }) => ({
+  algorithms: run(campus, router, id).results.map(({ id, distance, seconds, cost, hops, trace }) => ({
     id, distance, seconds, cost, hops, expanded: trace.length
   }))
 }));

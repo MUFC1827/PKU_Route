@@ -369,7 +369,6 @@
         ? clamp(height / 6.3, 0.35, 4) : 0.84 + (index % 7) * 0.045;
       treeMesh(regionFor(x, y), [x, y], scale, index);
     });
-    // Pack adjacent tiles contiguously so rows of visible tiles need fewer draw calls.
     const ordered = Array.from(regionMeshes.values()).sort((a, b) => a.row - b.row || a.column - b.column);
     return packScene(ground, ordered.map(({mesh}) => mesh));
   }
@@ -572,8 +571,6 @@
         const along = dx * sy - dz * cy;
         const depth = along * cp + dy * sp;
         const radius = region.radius;
-        // Each sphere encloses its actual generated mesh, including geometry
-        // crossing a region's nominal bounds. Side-plane tests are conservative.
         if (depth + radius < 0.12 || depth - radius > visibleDistance) continue;
         if (Math.abs(dx * cy + dz * sy) > depth * tanX + radius * marginX) continue;
         if (Math.abs(dy * cp - along * sp) > depth * tanY + radius * marginY) continue;
@@ -588,8 +585,6 @@
     }
 
     function visibleWindows() {
-      // Roofs and façades always remain present. Detailed windows are rebuilt
-      // only when the camera enters a new 96-metre tile.
       const tileSize = 96;
       const column = Math.floor(camera[0] / tileSize);
       const row = Math.floor(camera[1] / tileSize);

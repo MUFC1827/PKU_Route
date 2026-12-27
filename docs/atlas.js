@@ -52,7 +52,6 @@
       return 1 + (y - y0) * normalY - (z ?? elevation) * normalZ;
     }
 
-    // Camera space keeps the map center fixed as the viewing angle changes.
     function pixelAt([x, y, z], elevation, distance) {
       const offsetY = y - y0;
       return [
@@ -75,8 +74,6 @@
       return pixelAt(crossing, elevation, nearPlane);
     }
 
-    // Clip the real segment in camera space before projecting it. Clamping
-    // each endpoint separately would bend the projected line at high zoom.
     function projectSegment(a, b, elevation = 0) {
       const from = depth(a, elevation);
       const to = depth(b, elevation);
@@ -106,8 +103,6 @@
     }
 
     function world([x, y]) {
-      // Invert the same perspective transform on the ground plane, so clicking
-      // and anchoring a pinch identify a stable ground point at any tilt.
       const projectedNorth = (oy - y) / scale;
       const offsetY = projectedNorth / (cosine - projectedNorth * normalY);
       const depth = 1 + offsetY * normalY;
@@ -239,7 +234,6 @@
       return;
     }
 
-    // Painter order lets nearby façades and roofs cover the ones behind them.
     if (!depthSortedBuildings.has(buildings)) {
       const ordered = buildings.filter(({ring}) => ring.length >= 3).map(describeBuilding)
         .sort((a, b) => b.centerNorth - a.centerNorth);
@@ -397,7 +391,6 @@
       x: point[0], y: point[1], zoom: Math.max(streetZoom * 1.15, camera.zoom * 1.3), tilt: 1
     };
     if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
-      // Keep completion asynchronous so the caller can store the cancel function first.
       const frame = requestAnimationFrame(() => {
         Object.assign(camera, target);
         onFrame();

@@ -5,7 +5,7 @@ const test = require("node:test");
 const vm = require("node:vm");
 
 const sandbox = { window: {} };
-vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../dist/atlas.js"), "utf8"), sandbox);
+vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../docs/atlas.js"), "utf8"), sandbox);
 const atlas = sandbox.window.YanyuanAtlas;
 const bounds = [-900, -680, 1100, 850];
 const center = [100, 85];

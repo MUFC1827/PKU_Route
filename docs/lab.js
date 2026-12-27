@@ -3,6 +3,10 @@
 
   const exact = ["dijkstra", "astar", "bidirectional", "alt"];
   const order = [...exact, "bfs", "dfs"];
+  const structures = {
+    dijkstra: "最小堆", astar: "最小堆 · g + h", bidirectional: "双向最小堆",
+    alt: "地标下界 · 最小堆", bfs: "队列", dfs: "栈"
+  };
   const number = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 1 });
   const integer = new Intl.NumberFormat("zh-CN");
   const round = value => Number.isFinite(value) ? number.format(value) : "—";
@@ -18,11 +22,13 @@
     const progress = get("lab-progress");
     const mapButton = get("lab-open-map");
     const experiments = window.YanyuanExperiments;
+    const direct = get("direct-length");
+    direct.value = experiments.defaultLength;
     const cache = new Map();
     let active, selected, frame, backdrop, playing = 0;
 
     function getRun(id) {
-      if (!cache.has(id)) cache.set(id, experiments.run(data, router, id));
+      if (!cache.has(id)) cache.set(id, experiments.run(data, router, id, Number(direct.value)));
       return cache.get(id);
     }
 
@@ -31,16 +37,18 @@
       const baseline = results.find(item => item.id === "dijkstra");
       if (scenario.id === "campus") {
         const weighted = results.filter(item => exact.includes(item.id));
-        if (weighted.some(item => Math.abs(item.cost - baseline.cost) > 1e-6)) return "带权算法的结果不一致，请核对路网和边权。";
         const fewest = weighted.reduce((a, b) => a.trace.length <= b.trace.length ? a : b);
-        return `同为 ${round(baseline.distance)} 米，展开次数从 Dijkstra 的 ${integer.format(baseline.trace.length)} 次降至 ${algorithms[fewest.id].name} 的 ${integer.format(fewest.trace.length)} 次。`;
+        const saved = 100 * (1 - fewest.trace.length / baseline.trace.length);
+        return `同为 ${round(baseline.distance)} 米，${algorithms[fewest.id].name} 比 Dijkstra 少展开 ${round(saved)}%。`;
       }
       if (scenario.id === "hops") {
         const bfs = results.find(item => item.id === "bfs");
-        return `BFS 走 ${bfs.hops} 段、${round(bfs.distance)} 米。最短距离路线走 ${baseline.hops} 段、${round(baseline.distance)} 米。`;
+        if (bfs.distance === baseline.distance) return `直达路 ${round(bfs.distance)} 米，同时满足最少路段与最短距离。`;
+        return `BFS 走 ${bfs.hops} 段、${round(bfs.distance)} 米。最短路线走 ${baseline.hops} 段，少走 ${round(bfs.distance - baseline.distance)} 米。`;
       }
       const shortest = getRun("hops").results.find(item => item.id === "dijkstra");
-      return `最短路线 ${round(shortest.distance)} 米，预计 ${round(shortest.seconds)} 秒。最快路线 ${round(baseline.distance)} 米，预计 ${round(baseline.seconds)} 秒。`;
+      if (shortest.seconds === baseline.seconds) return `直达路同时最短、最快，预计 ${round(baseline.seconds)} 秒。`;
+      return `最快路线多走 ${round(baseline.distance - shortest.distance)} 米，预计省 ${round(shortest.seconds - baseline.seconds)} 秒。`;
     }
 
     function stop() {
@@ -51,6 +59,8 @@
     function changeAlgorithm(id) {
       stop();
       selected = active.results.find(item => item.id === id);
+      get("trace-method").textContent = algorithms[id].name + " · " + structures[id];
+      get("lab-reverse").hidden = id !== "bidirectional";
       frame = selected.trace.length;
       for (const row of rows.rows) {
         const current = row.dataset.algorithm === id;
@@ -60,7 +70,7 @@
       draw();
     }
 
-    function choose(id) {
+    function choose(id, algorithm = "dijkstra") {
       stop();
       active = getRun(id);
       backdrop = null;
@@ -68,6 +78,12 @@
       for (const button of tabs.querySelectorAll("button")) button.setAttribute("aria-pressed", String(button.dataset.case === id));
       get("lab-case-title").textContent = scenario.title;
       mapButton.hidden = !scenario.startPlace;
+      get("road-editor").hidden = Boolean(scenario.startPlace);
+      get("direct-value").textContent = direct.value + " 米";
+      const weighted = results.filter(item => exact.includes(item.id));
+      const agree = weighted.every(item => Math.abs(item.cost - weighted[0].cost) <= 1e-6);
+      get("lab-check").textContent = agree ? "四种带权算法代价一致" : "带权结果有差异";
+      const maxExpanded = Math.max(...results.map(result => result.trace.length));
       const fragment = document.createDocumentFragment();
       for (const algorithm of order) {
         const result = results.find(item => item.id === algorithm);
@@ -79,7 +95,7 @@
         button.type = "button";
         button.textContent = algorithms[algorithm].name;
         button.title = algorithms[algorithm].summary;
-        button.addEventListener("click", () => changeAlgorithm(algorithm));
+        row.addEventListener("click", () => changeAlgorithm(algorithm));
         name.append(button);
         row.append(name);
         for (const value of [round(result.distance), round(result.seconds), result.hops, integer.format(result.trace.length)]) {
@@ -87,11 +103,14 @@
           cell.textContent = value;
           row.append(cell);
         }
+        const metric = row.lastElementChild;
+        metric.className = "lab-expanded";
+        metric.style.setProperty("--share", (100 * result.trace.length / maxExpanded) + "%");
         fragment.append(row);
       }
       rows.replaceChildren(fragment);
-      get("lab-finding").textContent = finding(active);
-      changeAlgorithm("dijkstra");
+      get("lab-finding").textContent = agree ? finding(active) : "请复核路网和边权。";
+      changeAlgorithm(algorithm);
     }
 
     function projectFor(run, width, height) {
@@ -160,7 +179,14 @@
         ctx.fillStyle = "#ad9b93";
         ctx.fill();
         ctx.fillStyle = "#645354";
-        ctx.fillText(`${meters} m${kind === "steps" ? " 台阶" : ""}`, (x1 + x2) / 2, (y1 + y2) / 2 - 11);
+        const vertical = Math.abs(x2 - x1) < 1;
+        const label = kind === "steps" ? `${meters} m 台阶` : `${meters} m`;
+        const textX = (x1 + x2) / 2 + (vertical ? 26 : 0);
+        const textY = (y1 + y2) / 2 + (kind === "steps" ? 26 : -14);
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = "#f1eee8";
+        ctx.strokeText(label, textX, textY);
+        ctx.fillText(label, textX, textY);
       }
     }
 
@@ -181,6 +207,15 @@
     function draw() {
       if (!selected) return;
       const limit = selected.trace.length;
+      const last = selected.trace[frame - 1];
+      const names = active.scenario.labels;
+      const event = get("trace-state");
+      if (names) {
+        const visits = selected.trace.slice(0, frame).map(([node, , side]) => (side ? "逆 " : "") + names[node]);
+        event.textContent = visits.length ? "展开顺序　" + visits.join("、") : "等待展开";
+      } else {
+        event.textContent = frame === limit ? "搜索完成" : frame ? `已展开 ${frame} 次` : "等待展开";
+      }
       range.max = limit;
       range.value = frame;
       progress.textContent = `${integer.format(frame)} / ${integer.format(limit)}`;
@@ -240,6 +275,14 @@
         ctx.fillStyle = endpoint ? "#ffffff" : "#4e3c40";
         ctx.fillText(label, x, y);
       }
+      if (last && frame < limit) {
+        const [x, y] = project(point(last[0]));
+        ctx.beginPath();
+        ctx.arc(x, y, labels ? 18 : 6, 0, Math.PI * 2);
+        ctx.strokeStyle = last[2] ? "#927641" : "#296681";
+        ctx.lineWidth = 3;
+        ctx.stroke();
+      }
     }
 
     function toggle() {
@@ -274,7 +317,17 @@
       draw();
     });
     range.addEventListener("input", () => { stop(); frame = Number(range.value); draw(); });
-    mapButton.addEventListener("click", () => openMap(active.scenario));
+    function changeLength() {
+      cache.delete("hops");
+      cache.delete("time");
+      choose(active.scenario.id, selected.id);
+    }
+    direct.addEventListener("input", changeLength);
+    get("reset-length").addEventListener("click", () => {
+      direct.value = experiments.defaultLength;
+      changeLength();
+    });
+    mapButton.addEventListener("click", () => openMap(active.scenario, selected.id));
     if (typeof ResizeObserver !== "undefined") new ResizeObserver(draw).observe(canvas);
     choose(experiments.cases[0].id);
     return { draw, hide() { stop(); } };
