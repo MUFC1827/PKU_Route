@@ -61,8 +61,8 @@
     return { nodes: smallGraph.nodes, edges };
   }
 
-  function run(data, router, id, meters = defaultLength) {
-    const scenario = cases.find(item => item.id === id);
+  function run(data, router, id, meters = defaultLength, route) {
+    const scenario = (id === "campus" && route) || cases.find(item => item.id === id);
     if (!scenario) throw new RangeError("Unknown routing experiment: " + id);
     const { mode, objective, startPlace, endPlace } = scenario;
     const graph = startPlace ? data : withDirectRoad(meters);

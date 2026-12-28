@@ -219,7 +219,7 @@
       button.classList.toggle("is-active", role === candidate);
       button.setAttribute("aria-pressed", String(role === candidate));
     }
-    $("map-status").textContent = role === "start" ? "点选起点" : "点选终点";
+    $("map-status").textContent = byRole.start && byRole.end ? "点图修改" + (role === "start" ? "起点" : "终点") : role === "start" ? "点选起点" : "点选终点";
   }
 
   function normalized(value) {
@@ -311,6 +311,8 @@
     cancelAnimation();
     state.computed = null;
     state.frame = 0;
+    $("focus-route").hidden = true;
+    $("route-compare").hidden = true;
     $("result").hidden = true;
     for (const id of ["replay", "step", "scrub"]) $(id).disabled = true;
     $("progress").textContent = "";
@@ -343,6 +345,8 @@
     }
     const result = selectedResult();
     const success = Number.isFinite(result.cost);
+    $("focus-route").hidden = !success;
+    $("route-compare").hidden = state.view !== "map" || !success;
     $("result").hidden = false;
     for (const id of ["replay", "step", "scrub"]) $(id).disabled = false;
     say(success ? "" : `当前${modeNames[state.mode]}路网中，两点之间没有连通路线。`, !success);
@@ -369,10 +373,12 @@
     if (restart || state.frame >= total) state.frame = 0;
     const beginFrame = state.frame;
     const begin = performance.now();
-    const duration = state.view === "compare" ? 6000 : between(total * 9, 2600, 6000);
-    const rate = total * state.playSpeed / duration;
+    const duration = state.view === "compare" ? 10500 : between(total * 9, 2600, 6000);
+    const compare = state.view === "compare";
+    const position = compare ? Math.sqrt(beginFrame / total) : beginFrame / total;
     function tick(now) {
-      state.frame = Math.min(total, beginFrame + Math.floor((now - begin) * rate));
+      const t = between(position + Math.max(0, now - begin) * state.playSpeed / duration, 0, 1);
+      state.frame = Math.max(beginFrame, Math.floor(total * (compare ? t * t : t)));
       state.animation = state.frame < total ? requestAnimationFrame(tick) : 0;
       draw();
     }
@@ -411,6 +417,9 @@
     $("scrub").value = state.frame;
     $("progress").textContent = `${fmt.format(state.frame)} / ${fmt.format(total)} 步`;
     $("replay").textContent = state.animation ? "暂停" : state.frame > 0 && state.frame < total ? "继续回放" : "播放搜索";
+    $("compare-range").max = total;
+    $("compare-range").value = state.frame;
+    $("compare-progress").textContent = state.frame + " / " + total;
     $("compare-play").textContent = state.animation ? "暂停" : state.frame > 0 && state.frame < total ? "继续对照" : "播放对照";
     for (const item of state.computed.results) {
       const panel = panels.get(item.id);
@@ -431,7 +440,36 @@
     }
   }
 
+  let comparisonArea;
+  let focusComparison = false;
+  $("compare-focus").addEventListener("click", () => {
+    focusComparison = !focusComparison;
+    $("compare-focus").setAttribute("aria-pressed", String(focusComparison));
+    $("compare-focus").textContent = focusComparison ? "全部轨迹" : "聚焦路线";
+    comparisonArea = null;
+    draw();
+  });
+  function searchArea() {
+    if (comparisonArea?.source === state.computed && comparisonArea.filter === state.filter) return comparisonArea;
+    const { nodes, results, startNode, endNode } = state.computed;
+    const points = new Set([startNode, endNode]);
+    for (const item of results) {
+      if (!focusComparison && panels.get(item.id).card.hidden) continue;
+      if (focusComparison && item.id !== "dijkstra") continue;
+      if (!focusComparison) for (const [node] of item.trace) points.add(node);
+      for (const node of item.path) points.add(node);
+    }
+    const box = boundsOf(Array.from(points, id => nodes[id].slice(1)));
+    const center = [(box[0]+box[2])/2, (box[1]+box[3])/2];
+    const dx = Math.max(60, (box[2]-box[0])/2);
+    const dy = Math.max(60, (box[3]-box[1])/2);
+    comparisonArea = { source:state.computed, filter:state.filter, center, bounds:[center[0]-dx, center[1]-dy, center[0]+dx, center[1]+dy] };
+    fitBasemaps.clear();
+    return comparisonArea;
+  }
+
   function projection(surface, fit = false) {
+    if (fit && state.computed) return atlas.projection(surface, { ...searchArea(), camera, fit });
     const { box: bounds, center } = mapScopes[state.scope];
     return atlas.projection(surface, { bounds, center, camera, fit });
   }
@@ -469,7 +507,7 @@
   }
 
   function basemapKey(p, fit, ratio, overscan) {
-    return `${state.scope}:${p.width}:${p.height}:${ratio}:${overscan}:${fit ? "fit" : [camera.x, camera.y, camera.zoom, p.tilt].join(":")}:${state.mode}`;
+    return `${state.scope}:${p.width}:${p.height}:${ratio}:${overscan}:${fit ? "fit" + focusComparison + state.filter : [camera.x, camera.y, camera.zoom, p.tilt].join(":")}:${state.mode}`;
   }
 
   function expandedProjection(p, padding) {
@@ -755,7 +793,7 @@
       const raster = staticLayer(surface, p, fit, ratio, overscan);
       ctx.drawImage(raster.canvas, -raster.overscan, -raster.overscan, raster.canvas.width / ratio, raster.canvas.height / ratio);
     }
-    drawNames(ctx, p, fit);
+    if (!fit) drawNames(ctx, p, fit);
     const projected = [];
     const point = node => computed.nodes[node].slice(1);
     const px = node => projected[node] ??= p.pixel(point(node));
@@ -861,7 +899,14 @@
     state.view = view;
     buttonGroup("view-group", "view", view);
     $("lab").hidden = view !== "lab";
-    $("controls").hidden = view === "lab";
+    $("controls").hidden = view === "lab" || view === "compare";
+    if (view === "compare") {
+      if (focusComparison) $("compare-focus").click();
+      $("comparison-title").textContent = byRole.start.label + " → " + byRole.end.label;
+      $("comparison-title").title = modeNames[state.mode] + " · " + (state.objective === "time" ? "用时最少" : "距离最短");
+    }
+    $("route-compare").hidden = view !== "map" || !Number.isFinite(selectedResult()?.cost);
+    if (innerWidth <= 900) window.scrollTo(0, 0);
     $("map-panel").hidden = view !== "map";
     $("comparison").hidden = view !== "compare";
     $("street").hidden = view !== "street";
@@ -990,6 +1035,20 @@
     select(state.picking, { point: [snapped.x, snapped.y], label });
   }
 
+  $("focus-route").addEventListener("click", () => {
+    const route = selectedResult();
+    if (!route?.path.length) return;
+    fitScope();
+    const [x0,y0,x1,y1] = boundsOf(route.path.map(id => state.computed.nodes[id].slice(1)));
+    const { scale, width, height } = projection(canvas);
+    const usable = width - (width >= 821 ? 348 : 0);
+    const zoom = Math.min((usable - 110) / Math.max(100,x1-x0), (height - 170) / Math.max(100,y1-y0)) / scale;
+    Object.assign(camera, { x:(x0+x1)/2, y:(y0+y1)/2, zoom:between(zoom,.65,9) });
+    state.mapMode = "2d";
+    reflectMapMode();
+    draw();
+  });
+
   function fitScope() {
     cancelFlight();
     if (tiltAnimation) cancelAnimationFrame(tiltAnimation);
@@ -1034,7 +1093,12 @@
 
   for (const role of ["start", "end"]) {
     const input = $(role + "-input");
-    input.addEventListener("focus", () => { setPick(role); showSearch(role); });
+    input.addEventListener("focus", () => {
+      setPick(role);
+      if (byRole[role]) input.select();
+      showSearch(role);
+    });
+    input.addEventListener("click", () => { if ($(role + "-list").hidden) showSearch(role); });
     const lookup = (event) => {
       if (event.isComposing) return;
       if (byRole[role] && input.value !== byRole[role].label) { byRole[role] = null; resetResult(); }
@@ -1143,7 +1207,9 @@
     const value = event.target.closest("[data-view]")?.dataset.view;
     if (!["lab", "map", "compare", "street"].includes(value) || value === state.view) return;
     cancelFlight();
-    if (value === "compare" && !state.computed) {
+    if (value === "compare" && state.view === "lab" && lab.currentRoute()) {
+      openExperimentMap(lab.currentRoute());
+    } else if (value === "compare" && !state.computed) {
       openExperimentMap(window.YanyuanExperiments.cases[0]);
       if (!state.computed) return;
     }
@@ -1167,6 +1233,17 @@
     else playSearch();
   }
   $("replay").addEventListener("click", toggleReplay);
+  $("edit-route").addEventListener("click", () => setView("map"));
+  $("compare-range").addEventListener("input", event => {
+    cancelAnimation();
+    state.frame = Number(event.target.value);
+    draw();
+  });
+  $("compare-step").addEventListener("click", () => {
+    cancelAnimation();
+    state.frame = state.frame >= longest() ? 1 : state.frame + 1;
+    draw();
+  });
   $("compare-play").addEventListener("click", toggleReplay);
   $("algorithm-details").addEventListener("toggle", () => {
     if (state.view !== "map") return;
@@ -1248,6 +1325,19 @@
   else setPick("start");
   renderHome();
   resetResult();
-  const lab = window.YanyuanLab.create($("lab"), data, router, algorithms, openExperimentMap);
+  function compareRoute() {
+    if (!state.computed) return;
+    state.filter = "all";
+    buttonGroup("comparison-filter", "filter", "all");
+    $("comparison-grid").dataset.filter = "all";
+    for (const item of $("comparison-grid").children) item.hidden = false;
+    setView("compare");
+    playSearch(true);
+  }
+  $("route-compare").addEventListener("click", compareRoute);
+  const lab = window.YanyuanLab.create($("lab"), data, router, algorithms, presets, (scenario, id, compare) => {
+    openExperimentMap(scenario, id);
+    if (compare) compareRoute();
+  });
   setView("lab");
 })();

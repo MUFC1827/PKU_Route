@@ -11,7 +11,7 @@
   const integer = new Intl.NumberFormat("zh-CN");
   const round = value => Number.isFinite(value) ? number.format(value) : "—";
 
-  function create(root, data, router, algorithms, openMap) {
+  function create(root, data, router, algorithms, presets, openMap) {
     const get = id => root.querySelector(`#${id}`);
     const canvas = get("lab-graph");
     const tabs = get("lab-cases");
@@ -22,13 +22,33 @@
     const progress = get("lab-progress");
     const mapButton = get("lab-open-map");
     const experiments = window.YanyuanExperiments;
+    const method = get("trace-method");
+    for (const id of order) method.add(new Option(algorithms[id].name + " · " + structures[id], id));
+    method.addEventListener("change", () => switchMethod(method.value));
+    function switchMethod(id) {
+      const resume = Boolean(playing);
+      changeAlgorithm(id);
+      if (resume) toggle();
+    }
+    const routes = get("route-select");
+    const speed = get("lab-speed");
+    const campusRoutes = presets.map(([, startPlace, endPlace], index) => {
+      const names = [startPlace, endPlace].map(id => data.places.find(p => p.id === id).name.replace("北京大学图书馆东侧", "图书馆"));
+      const title = index ? names.join(" → ") : experiments.cases[0].title;
+      routes.add(new Option(title, index));
+      return { ...experiments.cases[0], title, startPlace, endPlace };
+    });
+    routes.addEventListener("change", () => {
+      cache.delete("campus");
+      choose("campus", selected.id);
+    });
     const direct = get("direct-length");
     direct.value = experiments.defaultLength;
     const cache = new Map();
     let active, selected, frame, backdrop, playing = 0;
 
     function getRun(id) {
-      if (!cache.has(id)) cache.set(id, experiments.run(data, router, id, Number(direct.value)));
+      if (!cache.has(id)) cache.set(id, experiments.run(data, router, id, Number(direct.value), campusRoutes[routes.value]));
       return cache.get(id);
     }
 
@@ -38,7 +58,7 @@
       if (scenario.id === "campus") {
         const landmark = results.find(item => item.id === "alt");
         const saved = 100 * (1 - landmark.trace.length / baseline.trace.length);
-        return `最短路 ${round(baseline.distance)} 米。地标 A* 比 Dijkstra 少展开 ${round(saved)}%。`;
+        return saved > 0 ? `地标 A* 与 Dijkstra 路程相同，少展开 ${round(saved)}%。` : `四种带权算法的最短路均为 ${round(baseline.distance)} 米。`;
       }
       if (scenario.id === "hops") {
         const bfs = results.find(item => item.id === "bfs");
@@ -58,9 +78,12 @@
     function changeAlgorithm(id) {
       stop();
       selected = active.results.find(item => item.id === id);
-      get("trace-method").textContent = algorithms[id].name + " · " + structures[id];
+      method.value = id;
       get("lab-reverse").hidden = id !== "bidirectional";
       frame = selected.trace.length;
+      get("stat-distance").textContent = round(selected.distance);
+      get("stat-time").textContent = round(selected.seconds);
+      get("stat-count").textContent = integer.format(frame);
       for (const row of rows.rows) {
         const current = row.dataset.algorithm === id;
         row.dataset.selected = String(current);
@@ -76,6 +99,9 @@
       const { scenario, results } = active;
       for (const button of tabs.querySelectorAll("button")) button.setAttribute("aria-pressed", String(button.dataset.case === id));
       get("lab-case-title").textContent = scenario.title;
+      routes.hidden = !scenario.startPlace;
+      get("lab-case-title").classList.toggle("sr-only", !!scenario.startPlace);
+      get("lab-compare").hidden = !scenario.startPlace;
       mapButton.hidden = !scenario.startPlace;
       get("road-editor").hidden = Boolean(scenario.startPlace);
       get("direct-value").textContent = direct.value + " 米";
@@ -92,9 +118,12 @@
         name.scope = "row";
         const button = document.createElement("button");
         button.type = "button";
-        button.textContent = algorithms[algorithm].name;
+        button.textContent = algorithm === "alt" ? "地标 A*" : algorithms[algorithm].name;
         button.title = algorithms[algorithm].summary;
-        row.addEventListener("click", () => changeAlgorithm(algorithm));
+        row.addEventListener("click", () => {
+          switchMethod(algorithm);
+          if (canvas.getBoundingClientRect().bottom < 120) canvas.scrollIntoView({ block: "center" });
+        });
         name.append(button);
         row.append(name);
         for (const value of [round(result.distance), round(result.seconds), result.hops, integer.format(result.trace.length)]) {
@@ -139,9 +168,9 @@
       const { graph } = run;
       ctx.beginPath();
       polyline(ctx, graph.overviewBoundary, project, true);
-      ctx.fillStyle = "#efdbdd";
+      ctx.fillStyle = "#f5f1e9";
       ctx.fill();
-      for (const [rings, ink] of [[graph.parks, "#dce5c8"], [graph.water, "#b2d3df"], [graph.buildings.map(building => building.ring), "#c6cac1"]]) {
+      for (const [rings, ink] of [[graph.parks, "#d7e8d2"], [graph.water, "#b2d3df"], [graph.buildings.map(building => building.ring), "#dcdedb"]]) {
         ctx.beginPath();
         for (const ring of rings) polyline(ctx, ring, project, true);
         ctx.fillStyle = ink;
@@ -152,9 +181,34 @@
         const [a, b] = graph.edges[index];
         polyline(ctx, [graph.nodes[a].slice(1), graph.nodes[b].slice(1)], project);
       }
-      ctx.strokeStyle = "#fff9ef";
-      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 2.4;
       ctx.stroke();
+      const endpoints = [run.startNode, run.endNode].map(id => project(run.nodes[id].slice(1)));
+      const occupied = endpoints.map(([x,y]) => [x-20,y-20,x+20,y+20]);
+      const { clientWidth: w, clientHeight: h } = canvas;
+      ctx.font = "500 12px Microsoft YaHei, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      for (const place of data.places) {
+        if (place.kind === "宿舍" || [run.scenario.startPlace, run.scenario.endPlace].includes(place.id)) continue;
+        const [x,y] = project(place.position);
+        const nearRoute = run.results[0].path.some(id => {
+          const [px,py] = project(run.nodes[id].slice(1));
+          return Math.abs(x-px)<50 && Math.abs(y-py)<17;
+        });
+        if (nearRoute) continue;
+        const label = place.name.replace("北京大学图书馆东侧", "图书馆");
+        const r = ctx.measureText(label).width / 2;
+        if (x-r<10 || x+r>w-10 || y<20 || y>h-46) continue;
+        if (occupied.some(([l,t,b,m]) => x+r+14>l && x-r-14<b && y+18>t && y-18<m)) continue;
+        occupied.push([x-r-15,y-15,x+r+15,y+15]);
+        ctx.strokeStyle = "#ffffffed";
+        ctx.lineWidth = 3;
+        ctx.strokeText(label,x,y);
+        ctx.fillStyle = "#646b68";
+        ctx.fillText(label,x,y);
+      }
     }
 
     function teachingBackdrop(ctx, run, project) {
@@ -221,7 +275,9 @@
       range.max = limit;
       range.value = frame;
       progress.textContent = `${integer.format(frame)} / ${integer.format(limit)}`;
-      play.textContent = playing ? "暂停" : frame < limit ? "继续" : "播放";
+      play.textContent = playing ? "暂停" : frame && frame < limit ? "继续" : "播放";
+      play.classList.toggle("playing", Boolean(playing));
+      range.style.setProperty("--progress", (limit ? frame / limit * 100 : 0) + "%");
       const width = canvas.clientWidth, height = canvas.clientHeight;
       if (!width || !height) return;
       const ratio = Math.min(window.devicePixelRatio || 1, 2);
@@ -243,7 +299,7 @@
           const [node, parent, branch] = selected.trace[i];
           if (parent >= 0 && branch === side) polyline(ctx, [point(parent), point(node)], project);
         }
-        ctx.strokeStyle = side ? "#927641" : "#47768a";
+        ctx.strokeStyle = side ? "#927641" : "#327da5";
         ctx.globalAlpha = .8;
         ctx.lineWidth = 2.2;
         ctx.stroke();
@@ -255,7 +311,7 @@
         ctx.strokeStyle = "#fffcf7";
         ctx.lineWidth = 7.5;
         ctx.stroke();
-        ctx.strokeStyle = "#91424d";
+        ctx.strokeStyle = "#aa273d";
         ctx.lineWidth = 4.5;
         ctx.stroke();
       }
@@ -268,8 +324,8 @@
         const [x, y] = project(point(node));
         const endpoint = node === active.startNode || node === active.endNode;
         ctx.beginPath();
-        ctx.arc(x, y, labels ? 14 : 10, 0, Math.PI * 2);
-        ctx.fillStyle = endpoint ? "#742f3c" : "#fffcf7";
+        ctx.arc(x, y, 14, 0, Math.PI * 2);
+        ctx.fillStyle = endpoint ? (node === active.startNode ? "#137866" : "#aa273d") : "#fffcf7";
         ctx.fill();
         ctx.strokeStyle = endpoint ? "#fffcf7" : "#917d73";
         ctx.lineWidth = 1.6;
@@ -294,7 +350,7 @@
       if (frame >= limit) frame = 0;
       const start = frame;
       const begin = performance.now();
-      const interval = active.scenario.labels ? 750 : Math.max(9, 4200 / limit);
+      const interval = (active.scenario.labels ? 950 : Math.min(16000, Math.max(5500, limit * 17)) / limit) / Number(speed.value);
       function advance(now) {
         frame = Math.min(limit, start + Math.floor((now - begin) / interval));
         playing = frame < limit ? requestAnimationFrame(advance) : 0;
@@ -313,6 +369,9 @@
       tabs.append(button);
     }
     play.addEventListener("click", toggle);
+    get("lab-reset").addEventListener("click", () => { stop(); frame = 0; draw(); });
+    speed.addEventListener("change", () => { if (playing) { stop(); toggle(); } });
+    get("lab-compare").addEventListener("click", () => openMap(active.scenario, selected.id, true));
     step.addEventListener("click", () => {
       stop();
       frame = frame >= selected.trace.length ? 1 : frame + 1;
@@ -332,7 +391,7 @@
     mapButton.addEventListener("click", () => openMap(active.scenario, selected.id));
     if (typeof ResizeObserver !== "undefined") new ResizeObserver(draw).observe(canvas);
     choose(experiments.cases[0].id);
-    return { draw, hide() { stop(); } };
+    return { draw, currentRoute: () => active.scenario.startPlace ? active.scenario : null, hide() { stop(); } };
   }
 
   window.YanyuanLab = { create };
